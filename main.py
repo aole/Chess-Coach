@@ -57,9 +57,6 @@ class TabGame(TabEmpty):
         self.boardWidget = QBoard(self)
         self.layout.addWidget(self.boardWidget, 1)
     
-    def get_last_move(self):
-        return None
-        
 class TabServer(TabEmpty):
     def __init__(self, parent, caption):
         super().__init__(parent, caption)
@@ -210,7 +207,7 @@ class QGame(TabGame):
         game_move = self.get_next_game_move()
         if game_move:
             self.parent.add_message('Opponent move: ' + self.board.san(game_move))
-            self.make_move(game_move)
+            self.make_move(game_move, animate=True)
 
     def prompt_move(self):
         if self.board_type == 2 and not self.node.variations:
@@ -255,15 +252,6 @@ class QGame(TabGame):
         self.node = next_node
         return next_node.move
 
-    def get_last_move(self):
-        lm = None
-        try:
-            lm = self.board.peek()
-        except:
-            pass
-            
-        return lm
-        
     def compare_user_move_with_game(self, move):
         game_move = self.get_next_game_move()
         if game_move is None:
@@ -279,9 +267,11 @@ class QGame(TabGame):
             board_copy = self.board.copy()
             self.thread = Thread(target=self.compare_moves, args=(board_copy, move, game_move))
             self.thread.start()
-        self.make_move(game_move)
+        self.make_move(game_move, animate=move != game_move)
 
-    def make_move(self, move):
+    def make_move(self, move, animate=False):
+        if animate:
+            self.boardWidget.animate_move(move)
         self.last_move = move
         self.board.push(move)
         self.can_move = self.board.turn == self.player_color if self.board_type == 2 else True

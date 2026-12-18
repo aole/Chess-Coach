@@ -234,9 +234,6 @@ class AnalysisTab(QWidget):
         right.addWidget(self.detail)
         self.editor.textChanged.connect(self.reset_review)
 
-    def get_last_move(self):
-        return self.board.board.peek() if self.board.board.move_stack else None
-
     def reset_review(self):
         self.positions = []
         self.table.setRowCount(0)
