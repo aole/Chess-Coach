@@ -11,6 +11,7 @@ import random
 from threading import Thread
 from _thread import *
 from qboard import QBoard
+from analysis_tab import AnalysisTab
 
 from client import Client
 from server import Server
@@ -441,6 +442,12 @@ class App(QMainWindow):
         self.tabs.addTab(self.coord_learn, "Coordinates")
         self.populate_coord_learn_list()
 
+        self.analysis_tab = AnalysisTab()
+        index = self.tabs.addTab(self.analysis_tab, "Analyze")
+        bar = self.tabs.tabBar()
+        for side in (bar.LeftSide, bar.RightSide):
+            bar.setTabButton(index, side, None)
+
         main_widget = QWidget()
         main_layout = QHBoxLayout(main_widget)
 
@@ -454,6 +461,7 @@ class App(QMainWindow):
         main_layout.addWidget(game_msg_widget, 2)
 
         moves_check_widget = QWidget()
+        self.moves_check_widget = moves_check_widget
         moves_check_layout = QVBoxLayout(moves_check_widget)
 
         self.moves_list = QLabel()
@@ -474,11 +482,16 @@ class App(QMainWindow):
 
     def tab_changed(self, index):
         tab = self.tabs.currentWidget()
+        if hasattr(self, 'moves_check_widget'):
+            reviewing = tab is self.analysis_tab
+            self.moves_check_widget.setVisible(not reviewing)
+            self.msg_list.setVisible(not reviewing)
+            self.statusBar().clearMessage()
         if isinstance(tab, QGame):
             self.game_state_changed(tab)
 
     def close_tab(self, index):
-        tab = self.tabs.currentWidget()
+        tab = self.tabs.widget(index)
         if isinstance(tab, TabEmpty):
             tab.closing()
             self.tabs.removeTab(index)
@@ -671,6 +684,7 @@ class App(QMainWindow):
 
     def closeEvent(self, e):
         print('... quitting!')
+        self.analysis_tab.shutdown()
         self.book.close()
         self.engine.quit()
 
