@@ -24,7 +24,7 @@ import chess.polyglot
 import chess.svg
 
 #import chess.uci
-from PyQt5.QtCore import Qt, QTime, QTimer, QRectF, QSize
+from PyQt5.QtCore import Qt, QTime, QTimer, QRectF, QSize, QSettings, QByteArray
 from PyQt5.QtGui import QPixmap, QPainter, QImage, QIcon
 from PyQt5.QtWidgets import QMessageBox, QPushButton
 from PyQt5.QtWidgets import QApplication, QWidget, QAction, QMainWindow, QVBoxLayout, QHBoxLayout
@@ -355,6 +355,7 @@ class App(QMainWindow):
     def __init__(self):
         super().__init__()
         
+        self.settings = QSettings('Chess Coach', 'Chess Coach')
         self.openings = {}
         
         self.init_ui()
@@ -506,7 +507,9 @@ class App(QMainWindow):
 
         self.setCentralWidget(main_widget)
 
-        self.resize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+        geometry = self.settings.value('window/geometry')
+        if not isinstance(geometry, QByteArray) or not self.restoreGeometry(geometry):
+            self.resize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
         self.setWindowTitle('Chess Coach')
         self.show()
 
@@ -754,6 +757,7 @@ class App(QMainWindow):
         return moves_score
 
     def closeEvent(self, e):
+        self.settings.setValue('window/geometry', self.saveGeometry())
         print('... quitting!')
         for index in range(self.tabs.count()):
             tab = self.tabs.widget(index)
