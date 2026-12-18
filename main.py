@@ -11,7 +11,7 @@ import random
 from threading import Thread
 from _thread import *
 from qboard import QBoard
-from analysis_tab import AnalysisTab
+from analysis_tab import AnalysisTab, parse_game, read_pgn_file
 
 from client import Client
 from server import Server
@@ -25,6 +25,7 @@ import chess.svg
 #import chess.uci
 from PyQt5.QtCore import Qt, QTime, QTimer, QRectF, QSize
 from PyQt5.QtGui import QPixmap, QPainter, QImage, QIcon
+from PyQt5.QtWidgets import QMessageBox, QPushButton
 from PyQt5.QtWidgets import QApplication, QWidget, QAction, QMainWindow, QVBoxLayout, QHBoxLayout
 from PyQt5.QtWidgets import QTabWidget, QFileDialog, QListWidget, QListWidgetItem, QLabel, QInputDialog, QLineEdit
 
@@ -158,11 +159,10 @@ class QGame(TabGame):
 
     mouseMovePos = None
     offset_x = offset_y = 0
-    winner = True
     thread = None
     total_score = 0
 
-    def __init__(self, parent, chess_game=None, caption = None):
+    def __init__(self, parent, chess_game=None, caption=None, choose_side=False):
         super().__init__(parent, caption)
 
         self.boardWidget.addMoveListener(self)
@@ -178,33 +178,51 @@ class QGame(TabGame):
         self.board = chess_game.board()
         self.last_move = None
 
-        result = chess_game.headers['Result']
-        self.flip_board = False
-        if result =='0-1':
-            self.winner = False
-            self.flip_board = True
-
-        self.boardWidget.setBoard(self.board, self.flip_board)
-        
-        self.can_move = self.board.turn==self.winner
-        
-        if not self.can_move:
-            game_move = self.get_next_game_move()
-            if game_move:
-                self.parent.add_message('Opponent move: ' + self.board.san(game_move))
-                self.make_move(game_move)
-                parent.game_state_changed(self)
-
-        self.parent.add_message('**** Make move for '+('white' if self.board.turn else 'black'))
-
         self.timer = QTime()
+        if choose_side:
+            self.can_move = False
+            self.boardWidget.setBoard(self.board)
+            self.side_picker = QWidget()
+            row = QHBoxLayout(self.side_picker)
+            row.setContentsMargins(0, 0, 0, 0)
+            for color, label in ((chess.WHITE, "Play as White"), (chess.BLACK, "Play as Black")):
+                button = QPushButton(label)
+                button.clicked.connect(lambda checked, side=color: self.start_side(side))
+                row.addWidget(button)
+            self.layout.insertWidget(1, self.side_picker)
+        else:
+            self.start_side(chess_game.headers['Result'] != '0-1')
+
+    def start_side(self, color):
+        if hasattr(self, 'side_picker'):
+            self.side_picker.hide()
+        self.player_color = color
+        self.boardWidget.setBoard(self.board, color == chess.BLACK)
+        self.boardWidget.update()
+        self.can_move = self.board.turn == color
+        if not self.can_move:
+            self.play_opponent_move()
+        self.prompt_move()
+
+    def play_opponent_move(self):
+        game_move = self.get_next_game_move()
+        if game_move:
+            self.parent.add_message('Opponent move: ' + self.board.san(game_move))
+            self.make_move(game_move)
+
+    def prompt_move(self):
+        if self.board_type == 2 and not self.node.variations:
+            self.can_move = False
+            self.parent.add_message('End of recorded game.')
+            return
+        self.parent.add_message('**** Make move for ' + chess.COLOR_NAMES[self.board.turn])
         self.timer.start()
 
     # moves = game.main_line()
     # print(self.board.variation_san(moves))
 
     def elapsed(self):
-        return self.timer.elapsed()
+        return self.timer.elapsed() if self.timer.isValid() else 0
 
     '''
     def paintEvent(self, e):
@@ -264,7 +282,7 @@ class QGame(TabGame):
     def make_move(self, move):
         self.last_move = move
         self.board.push(move)
-        self.can_move = self.board.turn==self.winner if self.board_type == 2 else True
+        self.can_move = self.board.turn == self.player_color if self.board_type == 2 else True
 
         self.parent.game_state_changed(self)
 
@@ -283,23 +301,17 @@ class QGame(TabGame):
 
     # process user move
     def userMoved(self, uci_move):
+        if not self.can_move:
+            return
         move = chess.Move.from_uci(uci_move)
 
         # is it a legal move?
         if move in self.board.legal_moves:
             if self.board_type == 2:
                 self.compare_user_move_with_game(move)
-                # make opponents move
                 if not self.can_move:
-                    # make the next game move as well
-                    game_move = self.get_next_game_move()
-                    if game_move is None:
-                        return
-                        
-                    self.parent.add_message('Opponent move: ' + self.board.san(game_move))
-                    self.make_move(game_move)
-                    self.parent.add_message('**** Make move for '+('white' if self.board.turn else 'black'))
-                    self.timer.restart()
+                    self.play_opponent_move()
+                self.prompt_move()
             else:
                 self.make_move(move)
                 
@@ -345,7 +357,6 @@ class App(QMainWindow):
         
         self.init_ui()
 
-        self.static_board = chess.Board()
         self.add_message('initializing opening book...')
         self.book = chess.polyglot.open_reader("book.bin")
 
@@ -375,7 +386,7 @@ class App(QMainWindow):
         self.populate_opening_list()
 
     def get_opening_name(self, board):
-        san = self.static_board.variation_san(board.move_stack)
+        san = board.root().variation_san(board.move_stack)
         if san in self.openings:
             return '- '+self.openings[san][0]
         return ''
@@ -394,14 +405,20 @@ class App(QMainWindow):
         act.triggered.connect(self.new_game)
         fm.addAction(act)
 
-        act = QAction("Shadow..", self)
+        act = QAction("Load Games Collection...", self)
         act.triggered.connect(self.shadow)
         fm.addAction(act)
 
-        act = QAction("Analyze", self)
+        act = QAction("Analyze Position", self)
         act.triggered.connect(self.analyze)
         fm.addAction(act)
         
+        tools = mm.addMenu('&Tools')
+        for mode in ("Analyze", "Shadow"):
+            menu = tools.addMenu(mode)
+            menu.addAction("Open from Clipboard", lambda checked=False, m=mode: self.open_game(m))
+            menu.addAction("Open from File...", lambda checked=False, m=mode: self.open_game(m, from_file=True))
+
         mnuSever = mm.addMenu('&Server')
         
         act = QAction("&Create Server...", self)
@@ -442,11 +459,10 @@ class App(QMainWindow):
         self.tabs.addTab(self.coord_learn, "Coordinates")
         self.populate_coord_learn_list()
 
-        self.analysis_tab = AnalysisTab()
-        index = self.tabs.addTab(self.analysis_tab, "Analyze")
         bar = self.tabs.tabBar()
-        for side in (bar.LeftSide, bar.RightSide):
-            bar.setTabButton(index, side, None)
+        for index in range(self.tabs.count()):
+            for side in (bar.LeftSide, bar.RightSide):
+                bar.setTabButton(index, side, None)
 
         main_widget = QWidget()
         main_layout = QHBoxLayout(main_widget)
@@ -483,7 +499,7 @@ class App(QMainWindow):
     def tab_changed(self, index):
         tab = self.tabs.currentWidget()
         if hasattr(self, 'moves_check_widget'):
-            reviewing = tab is self.analysis_tab
+            reviewing = isinstance(tab, AnalysisTab)
             self.moves_check_widget.setVisible(not reviewing)
             self.msg_list.setVisible(not reviewing)
             self.statusBar().clearMessage()
@@ -492,12 +508,16 @@ class App(QMainWindow):
 
     def close_tab(self, index):
         tab = self.tabs.widget(index)
-        if isinstance(tab, TabEmpty):
+        if isinstance(tab, AnalysisTab):
+            tab.shutdown()
+            self.tabs.removeTab(index)
+            tab.deleteLater()
+        elif isinstance(tab, TabEmpty):
             tab.closing()
             self.tabs.removeTab(index)
 
     def game_state_changed(self, qgame):
-        msg = self.static_board.variation_san(qgame.board.move_stack)
+        msg = qgame.board.root().variation_san(qgame.board.move_stack)
         self.moves_list.setText(msg)
 
     def analyze(self):
@@ -614,19 +634,46 @@ class App(QMainWindow):
     def on_list_dbl_click(self, selected_item):
         self.pgn_file.seek(selected_item.offset)
         selected_game = chess.pgn.read_game(self.pgn_file)
-        self.static_board = selected_game.board()
         
-        tab_caption = selected_item.text()[:7]+'...'
-        self.tabs.addTab(QGame(self, selected_game, selected_item.text()), tab_caption)
-        # open the latest tab
-        self.tabs.setCurrentIndex(self.tabs.count()-1)
-        self.add_message('Shadowing game: '+selected_item.text())
+        self.open_shadow(selected_game, selected_item.text())
+
+    def open_game(self, mode, from_file=False):
+        try:
+            if from_file:
+                path, _ = QFileDialog.getOpenFileName(self, mode + " game", "", "PGN files (*.pgn)")
+                if not path:
+                    return
+                text = read_pgn_file(path)
+            else:
+                text = QApplication.clipboard().text()
+            game = parse_game(text)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, mode, str(exc))
+            return
+
+        caption = f"{game.headers['White']} vs {game.headers['Black']}"
+        if mode == "Shadow":
+            self.open_shadow(game, caption)
+        else:
+            tab = AnalysisTab()
+            tab.editor.setPlainText(text)
+            self.show_game_tab(tab, "Analyze", caption)
+            tab.start_review(game)
+
+    def open_shadow(self, game, caption):
+        tab = QGame(self, game, caption, choose_side=True)
+        self.show_game_tab(tab, "Shadow", caption)
+        self.add_message('Shadowing game: ' + caption)
+
+    def show_game_tab(self, tab, mode, caption):
+        index = self.tabs.addTab(tab, mode)
+        self.tabs.setTabToolTip(index, caption)
+        self.tabs.setCurrentIndex(index)
 
     # Tactics list Double Clicked
     def on_tactics_list_dbl_click(self, selected_item):
         self.tactics_file.seek(selected_item.offset)
         selected_game = chess.pgn.read_game(self.tactics_file)
-        self.static_board = selected_game.board()
         
         tab_caption = selected_item.text()[:7]+'...'
         self.tabs.addTab(QGame(self, selected_game, selected_item.text()), tab_caption)
@@ -637,7 +684,6 @@ class App(QMainWindow):
     # Opening list Double Clicked
     def on_opening_list_dbl_click(self, selected_item):
         selected_game = chess.pgn.Game()
-        self.static_board = selected_game.board()
         selected_game.add_line(selected_item.value[1])
         
         tab_caption = selected_item.text()[:7]+'...'
@@ -648,7 +694,6 @@ class App(QMainWindow):
         
     # Opening list Double Clicked
     def on_coord_learn_dbl_click(self, selected_item):
-        self.static_board = None
         tab_caption = selected_item.text()
         self.tabs.addTab(CoordLearn(self, selected_item.text(), selected_item.gametype, selected_item.color), tab_caption)
         self.tabs.setCurrentIndex(self.tabs.count()-1)
@@ -684,7 +729,10 @@ class App(QMainWindow):
 
     def closeEvent(self, e):
         print('... quitting!')
-        self.analysis_tab.shutdown()
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            if isinstance(tab, AnalysisTab):
+                tab.shutdown()
         self.book.close()
         self.engine.quit()
 

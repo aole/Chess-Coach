@@ -16,6 +16,14 @@ from PyQt5.QtWidgets import (
 from qboard import QBoard, ASSET_DIR
 
 
+def read_pgn_file(path):
+    data = Path(path).read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
 def parse_game(text):
     stream = io.StringIO(text.lstrip('\ufeff').strip())
     game = chess.pgn.read_game(stream)
@@ -258,12 +266,7 @@ class AnalysisTab(QWidget):
             self.status.setText("Choose a local .pgn file.")
             return
         try:
-            data = Path(path).read_bytes()
-            try:
-                text = data.decode("utf-8-sig")
-            except UnicodeDecodeError:
-                text = data.decode("latin-1")
-            self.editor.setPlainText(text)
+            self.editor.setPlainText(read_pgn_file(path))
         except OSError as exc:
             self.status.setText(str(exc))
 
@@ -278,6 +281,9 @@ class AnalysisTab(QWidget):
         except ValueError as exc:
             self.status.setText(str(exc))
             return
+        self.start_review(game)
+
+    def start_review(self, game):
         self.reset_review()
         self.game = game
         self.total = sum(1 for _ in game.mainline_moves())
