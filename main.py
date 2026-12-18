@@ -7,6 +7,10 @@ import traceback
 import sys
 import os
 import random
+import io
+import re
+import unicodedata
+from difflib import get_close_matches
 
 from threading import Thread
 from _thread import *
@@ -24,7 +28,7 @@ import chess.polyglot
 import chess.svg
 
 #import chess.uci
-from PyQt5.QtCore import Qt, QTime, QTimer, QRectF, QSize, QSettings, QByteArray
+from PyQt5.QtCore import Qt, QTime, QTimer, QRectF, QSize, QSettings, QByteArray, pyqtSignal
 from PyQt5.QtGui import QPixmap, QPainter, QImage, QIcon
 from PyQt5.QtWidgets import QMessageBox, QPushButton
 from PyQt5.QtWidgets import QApplication, QWidget, QAction, QMainWindow, QVBoxLayout, QHBoxLayout
@@ -307,14 +311,94 @@ class QGame(TabGame):
             else:
                 self.make_move(move)
                 
+class GamePreview(chess.pgn.HeadersBuilder):
+    """Read just enough of the main line to identify the opening."""
+    def end_headers(self):
+        self.moves = []
+        self.headers.setdefault('White', '?')
+        self.headers.setdefault('Black', '?')
+        self.headers.setdefault('Result', '*')
+        if self.headers.get('Opening') == '?':
+            del self.headers['Opening']
+        if self.headers['Result'] != '*' and (self.headers.get('Opening') or 'FEN' in self.headers):
+            return chess.pgn.SKIP
+
+    def visit_result(self, result):
+        if self.headers['Result'] == '*':
+            self.headers['Result'] = result
+
+    def begin_variation(self):
+        return chess.pgn.SKIP
+
+    def begin_parse_san(self, board, san):
+        if len(self.moves) >= 32 or 'FEN' in self.headers:
+            return chess.pgn.SKIP
+
+    def visit_move(self, board, move):
+        self.moves.append(move)
+
+    def handle_error(self, error):
+        # A broken move should still leave the game searchable by header.
+        pass
+
+    def result(self):
+        return self.headers, tuple(self.moves)
+
+
+def search_words(text):
+    text = unicodedata.normalize('NFKD', text.casefold())
+    text = ''.join(c for c in text if not unicodedata.combining(c))
+    return re.findall(r'\w+', text.replace("'", "").replace("’", ""))
+
+
+RESULT_PATTERNS = {
+    '1-0': r'\b(?:1-0|white(?:\s+(?:wins?|won|victory))?)\b',
+    '0-1': r'\b(?:0-1|black(?:\s+(?:wins?|won|victory))?)\b',
+    '1/2-1/2': r'\b(?:1/2-1/2|½-½|draws?|drawn|ties?|tied)\b',
+}
+
+
+def game_query(text):
+    text = text.casefold()
+    results = set()
+    for result, pattern in RESULT_PATTERNS.items():
+        text, count = re.subn(pattern, ' ', text)
+        if count:
+            results.add(result)
+    return results, search_words(text)
+
+
 class GameListItem(QListWidgetItem):
-    def __init__(self, pgn_offset, pgn_header, index=''):
-        welo = pgn_header['WhiteElo']
-        belo = pgn_header['BlackElo']
+    def __init__(self, pgn_offset, pgn_header, index='', moves=()):
+        welo = pgn_header.get('WhiteElo', '')
+        belo = pgn_header.get('BlackElo', '')
         super().__init__((str(index) + '. ' if index!='' else '') + '[' + pgn_header['Result'] + '] ' + pgn_header['White'] + ' ' + welo + ' vs ' + pgn_header['Black'] + ' ' + belo)
         self.offset = pgn_offset
         self.header = pgn_header
         self.index = index
+        self.moves = moves
+
+    def index_opening(self, book):
+        opening = self.header.get('Opening', '')
+        if not opening:
+            for length in range(len(self.moves), 0, -1):
+                opening = book.get(self.moves[:length], '')
+                if opening:
+                    break
+        details = ' '.join([self.header.get('ECO', ''), opening,
+                            self.header.get('Variation', ''), self.header.get('SubVariation', '')])
+        self.setToolTip(details.strip())
+        self.words = search_words(' '.join([self.header['White'], self.header['Black'], details]))
+        self.outcome = self.header['Result'].replace('½', '1/2')
+
+    def matches(self, results, terms):
+        if results and self.outcome not in results:
+            return False
+        for term in terms:
+            if not any(term in word for word in self.words):
+                if len(term) < 4 or not get_close_matches(term, self.words, n=1, cutoff=0.8):
+                    return False
+        return True
 
 class OpeningListItem(QListWidgetItem):
     def __init__(self, key, value, index=''):
@@ -341,12 +425,15 @@ DEFAULT_WIDTH  = 1200
 DEFAULT_HEIGHT = 800
     
 class App(QMainWindow):
+    openings_ready = pyqtSignal()
 
     def __init__(self):
         super().__init__()
         
         self.settings = QSettings('Chess Coach', 'Chess Coach')
         self.openings = {}
+        self.opening_names = {}
+        self.openings_ready.connect(self.populate_opening_list)
         
         self.init_ui()
 
@@ -376,7 +463,8 @@ class App(QMainWindow):
             name = (' (' + black_player_name + ')') if black_player_name != '?' else ''
             self.openings[line] = (game.headers['White'] + name, game.mainline_moves())
             game = chess.pgn.read_game(opening_file)
-        self.populate_opening_list()
+        opening_file.close()
+        self.openings_ready.emit()
 
     def get_opening_name(self, board):
         san = board.root().variation_san(board.move_stack)
@@ -422,7 +510,16 @@ class App(QMainWindow):
         act.triggered.connect(self.joinServer)
         mnuSever.addAction(act)
 
+        games_tab = QWidget()
+        games_layout = QVBoxLayout(games_tab)
+        games_layout.setContentsMargins(0, 0, 0, 0)
+        self.game_search = QLineEdit()
+        self.game_search.setPlaceholderText("Search player, opening, white win, black win or tie")
+        self.game_search.setClearButtonEnabled(True)
+        self.game_search.textChanged.connect(self.filter_games)
+        games_layout.addWidget(self.game_search)
         self.games_list = QListWidget()
+        games_layout.addWidget(self.games_list)
         self.games_list.itemDoubleClicked.connect(self.on_list_dbl_click)
 
         self.opening_list = QListWidget()
@@ -441,7 +538,7 @@ class App(QMainWindow):
         self.tabs.currentChanged.connect(self.tab_changed)
         self.tabs.tabCloseRequested.connect(self.close_tab)
 
-        self.tabs.addTab(self.games_list, "Games")
+        self.tabs.addTab(games_tab, "Games")
         self.populate_game_list_from_pgn('games.pgn')
 
         self.tabs.addTab(self.opening_list, "Openings")
@@ -591,6 +688,10 @@ class App(QMainWindow):
             print(ex)
 
     def populate_opening_list(self):
+        self.opening_names = {tuple(moves): name for name, moves in self.openings.values()}
+        for row in range(self.games_list.count()):
+            self.games_list.item(row).index_opening(self.opening_names)
+        self.filter_games()
         self.opening_list.clear()
         grouping = ''
         index = 1
@@ -607,17 +708,26 @@ class App(QMainWindow):
             self.opening_list.addItem(opening)
             index += 1
             
+    def filter_games(self):
+        results, terms = game_query(self.game_search.text())
+        for row in range(self.games_list.count()):
+            item = self.games_list.item(row)
+            item.setHidden(not item.matches(results, terms))
+
     def populate_game_list_from_pgn(self, file_name):
-        self.pgn_file = open(file_name)
+        self.pgn_file = io.StringIO(read_pgn_file(file_name))
+        self.game_search.clear()
         self.games_list.clear()
         index = 1
         while True:
             offset = self.pgn_file.tell()
-            header = chess.pgn.read_headers(self.pgn_file)
-            if header is None:
+            preview = chess.pgn.read_game(self.pgn_file, Visitor=GamePreview)
+            if preview is None:
                 break
             
-            game = GameListItem(offset, header, index)
+            header, moves = preview
+            game = GameListItem(offset, header, index, moves)
+            game.index_opening(self.opening_names)
             self.games_list.addItem(game)
             index += 1
             

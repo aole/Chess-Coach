@@ -3,7 +3,7 @@
 ## Features
 
 - **New game** — Choose **File → New** to play both sides on a fresh board.
-- **Games** — Double-click a recorded game to open a Shadow tab. Use **File → Load Games Collection** to replace the list with your own PGN collection.
+- **Games** — Search by player, opening, ECO code, or result (`white win`, `black win`, `tie`). Combine terms such as `Carlsen white win`. Search tolerates minor spelling mistakes. Hover over a game to see its opening and double-click to open a Shadow tab. Use **File → Load Games Collection** to replace the list with your own PGN collection.
 - **Shadow** — Choose **Tools → Shadow → Open from Clipboard** or **Open from File** for a single PGN game. In each Shadow tab, choose **Play as White** or **Play as Black** before the first move. The app plays the other side.
 - **Openings** — Practice named opening lines and see which moves are in the opening book.
 - **Tactics** — Work through tactical positions and compare your moves with the recorded solutions.
@@ -16,7 +16,6 @@
 - **Board controls** — Use **Start**, **Previous**, and **Next** to navigate a review, or **Flip** to switch perspectives.
 - **Server** — Create or join a server to see the list of connected users.
 
-## Screenshots
+## Shadow mode
 
-![Screenshot](images/screenshot2.jpg?raw=true)
-![Screenshot](images/screenshot1.JPG?raw=true)
+![Chess Coach in Shadow mode with White to move after 17...Nf4 in Caruana vs. Solomon, alongside the move history and position checklist](images/shadow.png)
