@@ -179,6 +179,7 @@ class AnalysisTab(QWidget):
         self.browse.clicked.connect(self.open_file)
         actions.addWidget(self.browse)
         self.run_button = QPushButton("Analyze game")
+        self.run_button.setObjectName("primary")
         self.run_button.clicked.connect(self.start_or_cancel)
         actions.addWidget(self.run_button)
         self.status = QLabel("Review one game at a time. Only the main line is analyzed.")
@@ -208,6 +209,7 @@ class AnalysisTab(QWidget):
         right = QVBoxLayout()
         body.addLayout(right, 6)
         self.summary = QLabel("Estimated accuracy   •   White —   /   Black —")
+        self.summary.setProperty("heading", True)
         self.summary.setToolTip("Mean move accuracy = average of 100 × exp(−loss / 20). Loss is the mover's drop in estimated chances, in percentage points.")
         right.addWidget(self.summary)
         right.addWidget(QLabel("Evaluation from White’s side  ·  Click or drag to review moves"))
@@ -215,6 +217,8 @@ class AnalysisTab(QWidget):
         self.graph.selected.connect(self.select)
         right.addWidget(self.graph, 1)
         self.table = QTableWidget(0, 5)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
         self.table.setHorizontalHeaderLabels(["Move", "Eval", "Best", "Accuracy", "Moment"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -364,8 +368,8 @@ class AnalysisTab(QWidget):
             for j, text in enumerate(row):
                 item = QTableWidgetItem(text)
                 if row[-1]:
-                    item.setBackground(QColor("#ffebc9"))
-                    item.setForeground(QColor("#402d14"))
+                    item.setBackground(QColor("#493521"))
+                    item.setForeground(QColor("#ffc476"))
                 self.table.setItem(i, j, item)
         self.select(next((i for i, row in enumerate(rows) if row[-1]), 0))
 

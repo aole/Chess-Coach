@@ -11,6 +11,7 @@ import random
 from threading import Thread
 from _thread import *
 from qboard import QBoard
+from theme import apply_dark_theme
 from analysis_tab import AnalysisTab, parse_game, read_pgn_file
 
 from client import Client
@@ -41,6 +42,7 @@ class TabEmpty(QWidget):
         if caption==None:
             caption = 'Empty Tab'
         self.label_caption = QLabel(caption)
+        self.label_caption.setProperty("heading", True)
         self.layout.addWidget(self.label_caption)
 
     def closing(self):
@@ -470,9 +472,13 @@ class App(QMainWindow):
         game_msg_widget = QWidget()
         game_msg_layout = QVBoxLayout(game_msg_widget)
 
-        game_msg_layout.addWidget(self.tabs, 2)
+        game_msg_layout.addWidget(self.tabs, 4)
+        self.log_heading = QLabel("Activity")
+        self.log_heading.setProperty("heading", True)
+        game_msg_layout.addWidget(self.log_heading)
         self.msg_list = QListWidget()
-        game_msg_layout.addWidget(self.msg_list)
+        self.msg_list.setObjectName("messages")
+        game_msg_layout.addWidget(self.msg_list, 1)
 
         main_layout.addWidget(game_msg_widget, 2)
 
@@ -481,14 +487,22 @@ class App(QMainWindow):
         moves_check_layout = QVBoxLayout(moves_check_widget)
 
         self.moves_list = QLabel()
+        self.moves_list.setObjectName("moves")
+        self.moves_list.hide()
         self.moves_list.setWordWrap(True)
         moves_check_layout.addWidget(self.moves_list)
 
+        heading = QLabel("Position checklist")
+        heading.setProperty("heading", True)
+        moves_check_layout.addWidget(heading)
         self.check_list = QListWidget()
+        self.check_list.setObjectName("checklist")
+        self.check_list.setWordWrap(True)
+        self.check_list.setTextElideMode(Qt.ElideNone)
         self.populate_check_list()
         moves_check_layout.addWidget(self.check_list, 2)
 
-        main_layout.addWidget(moves_check_widget)
+        main_layout.addWidget(moves_check_widget, 1)
 
         self.setCentralWidget(main_widget)
 
@@ -501,7 +515,9 @@ class App(QMainWindow):
         if hasattr(self, 'moves_check_widget'):
             reviewing = isinstance(tab, AnalysisTab)
             self.moves_check_widget.setVisible(not reviewing)
+            self.log_heading.setVisible(not reviewing)
             self.msg_list.setVisible(not reviewing)
+            self.moves_list.hide()
             self.statusBar().clearMessage()
         if isinstance(tab, QGame):
             self.game_state_changed(tab)
@@ -519,6 +535,7 @@ class App(QMainWindow):
     def game_state_changed(self, qgame):
         msg = qgame.board.root().variation_san(qgame.board.move_stack)
         self.moves_list.setText(msg)
+        self.moves_list.setVisible(bool(msg))
 
     def analyze(self):
         tab = self.tabs.currentWidget()
@@ -549,9 +566,15 @@ class App(QMainWindow):
             pass
 
     def populate_check_list(self):
-        file = open('check_list.txt')
-        for line in file:
-            self.check_list.addItem(line.rstrip())
+        with open('check_list.txt') as file:
+            for line in file:
+                text = line.rstrip().expandtabs(3)
+                if text.startswith('----'):
+                    section = QListWidgetItem(text.strip('- '))
+                    section.setForeground(self.palette().link())
+                    self.check_list.addItem(section)
+                else:
+                    self.check_list.addItem(text)
 
     def piece_location(self, piece):
         x = int((piece.pos().x() - self.mx) / self.cx)
@@ -582,7 +605,10 @@ class App(QMainWindow):
             c = k[:6].strip()
             if grouping != c:
                 grouping = c
-                self.opening_list.addItem('==== '+grouping+' ====')
+                section = QListWidgetItem(grouping)
+                section.setFlags(Qt.NoItemFlags)
+                section.setForeground(self.palette().link())
+                self.opening_list.addItem(section)
             
             opening = OpeningListItem(k, v, index)
             self.opening_list.addItem(opening)
@@ -782,6 +808,7 @@ class App(QMainWindow):
                     
 if __name__ == '__main__':
     app = QApplication(sys.argv)
+    apply_dark_theme(app)
     window = App()
     sys.exit(app.exec_())
 
