@@ -15,6 +15,7 @@ from difflib import get_close_matches
 from threading import Thread
 from _thread import *
 from paths import ASSET_DIR
+from opening_graph import OpeningGraph
 from qboard import QBoard
 from theme import apply_dark_theme
 from analysis_tab import AnalysisTab, parse_game, read_pgn_file
@@ -401,12 +402,6 @@ class GameListItem(QListWidgetItem):
                     return False
         return True
 
-class OpeningListItem(QListWidgetItem):
-    def __init__(self, key, value, index=''):
-        super().__init__((str(index) + '. ' if index!='' else '') + value[0]+' ('+key+')')
-        self.key = key
-        self.value = value
-
 class TacticsListItem(QListWidgetItem):
     def __init__(self, pgn_offset, pgn_header, index=''):
         super().__init__((str(index) + '. ' if index!='' else '') + '[' + pgn_header['Result'] + '] ' + pgn_header['White'] + ' vs ' + pgn_header['Black'])
@@ -434,7 +429,7 @@ class App(QMainWindow):
         self.settings = QSettings('Chess Coach', 'Chess Coach')
         self.openings = {}
         self.opening_names = {}
-        self.openings_ready.connect(self.populate_opening_list)
+        self.openings_ready.connect(self.populate_openings)
         
         self.init_ui()
 
@@ -460,7 +455,7 @@ class App(QMainWindow):
         while game is not None:
             chess_board = game.board()
             line = chess_board.variation_san(game.mainline_moves())
-            black_player_name = game.headers['Black']
+            black_player_name = game.headers['Black'].strip()
             name = (' (' + black_player_name + ')') if black_player_name != '?' else ''
             self.openings[line] = (game.headers['White'] + name, game.mainline_moves())
             game = chess.pgn.read_game(opening_file)
@@ -523,9 +518,9 @@ class App(QMainWindow):
         games_layout.addWidget(self.games_list)
         self.games_list.itemDoubleClicked.connect(self.on_list_dbl_click)
 
-        self.opening_list = QListWidget()
-        self.opening_list.itemDoubleClicked.connect(self.on_opening_list_dbl_click)
-        
+        self.opening_graph = OpeningGraph()
+        self.opening_graph.practice.connect(self.practice_opening)
+
         self.tactics_list = QListWidget()
         self.tactics_list.itemDoubleClicked.connect(self.on_tactics_list_dbl_click)
 
@@ -542,7 +537,7 @@ class App(QMainWindow):
         self.tabs.addTab(games_tab, "Games")
         self.populate_game_list_from_pgn(ASSET_DIR / 'games.pgn')
 
-        self.tabs.addTab(self.opening_list, "Openings")
+        self.tabs.addTab(self.opening_graph, "Openings")
         
         self.tabs.addTab(self.tactics_list, "Tactics")
         self.populate_tactics_list_from_pgn(ASSET_DIR / 'tactics.pgn')
@@ -688,27 +683,13 @@ class App(QMainWindow):
         except Exception as ex:
             print(ex)
 
-    def populate_opening_list(self):
+    def populate_openings(self):
         self.opening_names = {tuple(moves): name for name, moves in self.openings.values()}
         for row in range(self.games_list.count()):
             self.games_list.item(row).index_opening(self.opening_names)
         self.filter_games()
-        self.opening_list.clear()
-        grouping = ''
-        index = 1
-        for k, v in self.openings.items():
-            c = k[:6].strip()
-            if grouping != c:
-                grouping = c
-                section = QListWidgetItem(grouping)
-                section.setFlags(Qt.NoItemFlags)
-                section.setForeground(self.palette().link())
-                self.opening_list.addItem(section)
-            
-            opening = OpeningListItem(k, v, index)
-            self.opening_list.addItem(opening)
-            index += 1
-            
+        self.opening_graph.set_book(self.opening_names)
+
     def filter_games(self):
         results, terms = game_query(self.game_search.text())
         for row in range(self.games_list.count()):
@@ -811,18 +792,15 @@ class App(QMainWindow):
         self.tabs.setCurrentIndex(self.tabs.count()-1)
         self.add_message('Tactics: '+selected_item.text())
 
-    # Opening list Double Clicked
-    def on_opening_list_dbl_click(self, selected_item):
-        selected_game = chess.pgn.Game()
-        selected_game.add_line(selected_item.value[1])
-        
-        tab_caption = selected_item.text()[:7]+'...'
-        self.tabs.addTab(QGame(self, selected_game, selected_item.text()), tab_caption)
-        self.add_message('Opening: '+selected_item.text())
-        self.tabs.setCurrentIndex(self.tabs.count()-1)
-        self.add_message('Opening: '+selected_item.text())
-        
-    # Opening list Double Clicked
+    def practice_opening(self, moves, name):
+        game = chess.pgn.Game()
+        game.add_line(moves)
+        caption = f"{name} ({game.board().variation_san(moves)})"
+        tab = QGame(self, game, caption, choose_side=True)
+        tab.label_caption.setWordWrap(True)
+        self.show_game_tab(tab, "Opening", caption)
+        self.add_message('Opening: ' + caption)
+
     def on_coord_learn_dbl_click(self, selected_item):
         tab_caption = selected_item.text()
         self.tabs.addTab(CoordLearn(self, selected_item.text(), selected_item.gametype, selected_item.color), tab_caption)

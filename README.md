@@ -7,7 +7,7 @@ Run `python src/main.py` from the project root with the dependencies in `require
 - **New game** — Choose **File → New** to play both sides on a fresh board.
 - **Games** — Search by player, opening, ECO code, or result (`white win`, `black win`, `tie`). Combine terms such as `Carlsen white win`. Search tolerates minor spelling mistakes. Hover over a game to see its opening and double-click to open a Shadow tab. Use **File → Load Games Collection** to replace the list with your own PGN collection.
 - **Shadow** — Choose **Tools → Shadow → Open from Clipboard** or **Open from File** for a single PGN game. In each Shadow tab, choose **Play as White** or **Play as Black** before the first move. The app plays the other side.
-- **Openings** — Practice named opening lines and see which moves are in the opening book.
+- **Openings** — Follow move branches to explore the opening book. Each branch shows how many lines follow that move. Use **Back** to try another reply or **Start** to return to the initial position. Select **Practice line**, then choose **Play as White** or **Play as Black**. The app plays the other side.
 - **Tactics** — Work through tactical positions and compare your moves with the recorded solutions.
 - **Coordinates** — Find ranks, files, and squares from either side of the board or try random orientations.
 - **Move scoring** — See how Stockfish rates your non-book alternatives against the recorded moves and track your running score.
