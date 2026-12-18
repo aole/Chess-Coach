@@ -1,14 +1,15 @@
+import traceback
+from pathlib import Path
 
 import chess
 
 from PyQt5.QtCore import Qt, QRectF
 from PyQt5.QtWidgets import QWidget
-from PyQt5.QtGui import QPixmap, QPainter, QImage
+from PyQt5.QtGui import QPixmap, QPainter
 
+ASSET_DIR = Path(__file__).resolve().parent
+# Sprite columns are king, queen, bishop, knight, rook, pawn.
 PIECE_IMAGE_INDEX = [0, 5, 3, 2, 4, 1, 0]
-
-show_ascii = False
-show_ascii = True
 
 class QBoard(QWidget):
     def __init__(self, game):
@@ -22,17 +23,10 @@ class QBoard(QWidget):
         self.moveListeners = []
         self.text = None
         
-        if show_ascii:
-            self.board_map = QPixmap('test.jpg')
-        else:
-            self.board_map = QPixmap('chess_board.png')
-            temp_map = QImage('chess_pieces.png')
-            pcx = temp_map.width() / 6
-            pcy = temp_map.height() / 2
-            self.piece_map = []
-            for y in range(2):
-                for x in range(6):
-                    self.piece_map.append(temp_map.copy(int(x * pcx), int(y * pcy), int(pcx), int(pcy)))
+        self.board_map = QPixmap(str(ASSET_DIR / 'chess_board.png'))
+        self.piece_sheet = QPixmap(str(ASSET_DIR / 'chess_pieces.png'))
+        self.sprite_width = self.piece_sheet.width() / 6
+        self.sprite_height = self.piece_sheet.height() / 2
             
     def addMousePressListener(self, listener):
         self.mousePressListeners.append(listener)
@@ -57,6 +51,7 @@ class QBoard(QWidget):
 
         painter.drawPixmap(0, 0, board_size, board_size, self.board_map)
         if self.board:
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
             self.paint_pieces(painter, self.board, self.flipped, piece_size)
             
         if self.text:
@@ -77,39 +72,38 @@ class QBoard(QWidget):
                     x = self.mouseMovePos.x() - self.offset_x
                     y = self.mouseMovePos.y() - self.offset_y
                     
-            rect = QRectF(x, y, piece_size, piece_size).toRect()
+            rect = QRectF(x, y, piece_size, piece_size)
             if p:
-                if show_ascii:
-                    sym = p.unicode_symbol()
-                    painter.drawText(rect, Qt.AlignCenter, sym)
-                else:
-                    piece_index = PIECE_IMAGE_INDEX[p.piece_type] + (0 if p.color else 6)
-                    img = self.piece_map[piece_index].scaled(rect.size(), Qt.KeepAspectRatio)
-                    offset_x = (rect.width() - img.width()) // 2
-                    offset_y = (rect.height() - img.height()) // 2
-                    painter.drawImage(rect.x() + offset_x, rect.y() + offset_y, img)
+                column = PIECE_IMAGE_INDEX[p.piece_type]
+                row = 0 if p.color == chess.WHITE else 1
+                source = QRectF(column * self.sprite_width, row * self.sprite_height,
+                                self.sprite_width, self.sprite_height)
+                painter.drawPixmap(rect, self.piece_sheet, source)
         
             if last_move and (last_move.from_square == s or last_move.to_square == s):
                 painter.drawRect(rect)
                         
+    def _square_at(self, pos):
+        size = min(self.width(), self.height())
+        if not (0 <= pos.x() < size and 0 <= pos.y() < size):
+            return -1
+        column = pos.x() * 8 // size
+        row = pos.y() * 8 // size
+        if self.flipped:
+            return chess.square(7 - column, row)
+        return chess.square(column, 7 - row)
+
     def mousePressEvent(self, e):
-        if self.game.can_move:
+        self.from_square = self._square_at(e.pos()) if self.game.can_move else -1
+        if self.from_square >= 0:
             self.mouseMovePos = e.pos()
-            piece_size = min(self.width(), self.height())/8
+            piece_size = min(self.width(), self.height()) / 8
+            self.offset_x = e.pos().x() % piece_size
+            self.offset_y = e.pos().y() % piece_size
 
-            x = int(e.pos().x() / piece_size)
-            self.offset_x = e.pos().x() - x * piece_size
-            x = 7-x if self.flipped else x
+            for listener in self.mousePressListeners:
+                listener.mousePressed(self.from_square)
 
-            y = int((e.pos().y()) / piece_size)
-            self.offset_y = e.pos().y() - y * piece_size
-            y = y if self.flipped else 7 - y
-
-            self.from_square = (y * 8 + x) if (0 <= y < 8 and 0 <= x < 8) else -1
-
-        for l in self.mousePressListeners:
-            l.mousePressed(self.from_square)
-            
         super().mousePressEvent(e)
         self.update()
 
@@ -120,23 +114,14 @@ class QBoard(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, e):
-        if self.from_square >= 0:
-            piece_size = min(self.width(), self.height())/8
-            x = int(e.pos().x() / piece_size)
-            x = 7-x if self.flipped else x
-            y = int(8 - (e.pos().y()) / piece_size)
-            y = 7 - y if self.flipped else y
-            if 0 <= y < 8 and 0 <= x < 8:
-                uci_move = chess.FILE_NAMES[chess.square_file(self.from_square)] + \
-                           chess.RANK_NAMES[chess.square_rank(self.from_square)] + \
-                           chess.FILE_NAMES[x] + \
-                           chess.RANK_NAMES[y]
-                # user made a move
-                try:
-                    for l in self.moveListeners:
-                        l.userMoved(uci_move)
-                except Exception as ex:
-                    print(traceback.format_exc())
+        to_square = self._square_at(e.pos())
+        if self.from_square >= 0 and to_square >= 0 and self.from_square != to_square:
+            uci_move = chess.Move(self.from_square, to_square).uci()
+            try:
+                for listener in self.moveListeners:
+                    listener.userMoved(uci_move)
+            except Exception:
+                traceback.print_exc()
 
         super().mouseReleaseEvent(e)
         self.from_square = -1
