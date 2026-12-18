@@ -1,6 +1,6 @@
 """Shared Qt palette and widget styles for Chess Coach."""
 
-from pathlib import Path
+from paths import ASSET_DIR
 
 from PyQt5.QtGui import QColor, QPalette
 
@@ -33,7 +33,7 @@ def apply_dark_theme(app):
     for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
         palette.setColor(QPalette.Disabled, role, QColor("#8593a8"))
     app.setPalette(palette)
-    close_icon = Path(__file__).resolve().parent / "images" / "close.svg"
+    close_icon = ASSET_DIR / "images" / "close.svg"
     app.setStyleSheet(STYLE.replace("@closeIcon", close_icon.as_posix()))
 
 

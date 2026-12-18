@@ -13,7 +13,8 @@ from PyQt5.QtWidgets import (
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from qboard import QBoard, ASSET_DIR
+from paths import ASSET_DIR
+from qboard import QBoard
 
 
 def read_pgn_file(path):

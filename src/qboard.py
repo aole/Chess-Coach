@@ -1,5 +1,4 @@
 import traceback
-from pathlib import Path
 
 import chess
 
@@ -7,7 +6,8 @@ from PyQt5.QtCore import Qt, QRectF, QVariantAnimation, QEasingCurve
 from PyQt5.QtWidgets import QWidget
 from PyQt5.QtGui import QColor, QPixmap, QPainter
 
-ASSET_DIR = Path(__file__).resolve().parent
+from paths import ASSET_DIR
+
 # Sprite columns are king, queen, bishop, knight, rook, pawn.
 PIECE_IMAGE_INDEX = [0, 5, 3, 2, 4, 1, 0]
 

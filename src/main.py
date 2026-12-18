@@ -14,6 +14,7 @@ from difflib import get_close_matches
 
 from threading import Thread
 from _thread import *
+from paths import ASSET_DIR
 from qboard import QBoard
 from theme import apply_dark_theme
 from analysis_tab import AnalysisTab, parse_game, read_pgn_file
@@ -438,13 +439,13 @@ class App(QMainWindow):
         self.init_ui()
 
         self.add_message('initializing opening book...')
-        self.book = chess.polyglot.open_reader("book.bin")
+        self.book = chess.polyglot.open_reader(str(ASSET_DIR / "book.bin"))
 
         self.thread = Thread(target=self.init_openings)
         self.thread.start()
 
         self.add_message('initializing engine...')
-        self.engine = chess.engine.SimpleEngine.popen_uci("stockfish")
+        self.engine = chess.engine.SimpleEngine.popen_uci(str(ASSET_DIR / "stockfish.exe"))
         self.engine_busy = False
 
         self.add_message('Ready')
@@ -454,7 +455,7 @@ class App(QMainWindow):
         self.timer.start(200)
 
     def init_openings(self):
-        opening_file = open("ecoe.pgn")
+        opening_file = open(ASSET_DIR / "ecoe.pgn")
         game = chess.pgn.read_game(opening_file)
         while game is not None:
             chess_board = game.board()
@@ -539,12 +540,12 @@ class App(QMainWindow):
         self.tabs.tabCloseRequested.connect(self.close_tab)
 
         self.tabs.addTab(games_tab, "Games")
-        self.populate_game_list_from_pgn('games.pgn')
+        self.populate_game_list_from_pgn(ASSET_DIR / 'games.pgn')
 
         self.tabs.addTab(self.opening_list, "Openings")
         
         self.tabs.addTab(self.tactics_list, "Tactics")
-        self.populate_tactics_list_from_pgn('tactics.pgn')
+        self.populate_tactics_list_from_pgn(ASSET_DIR / 'tactics.pgn')
 
         self.tabs.addTab(self.coord_learn, "Coordinates")
         self.populate_coord_learn_list()
@@ -656,7 +657,7 @@ class App(QMainWindow):
             pass
 
     def populate_check_list(self):
-        with open('check_list.txt') as file:
+        with open(ASSET_DIR / 'check_list.txt') as file:
             for line in file:
                 text = line.rstrip().expandtabs(3)
                 if text.startswith('----'):

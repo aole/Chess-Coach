@@ -1,5 +1,7 @@
 # Chess Coach
 
+Run `python src/main.py` from the project root with the dependencies in `requirements.txt` installed.
+
 ## Features
 
 - **New game** — Choose **File → New** to play both sides on a fresh board.
