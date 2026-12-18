@@ -1,7 +1,7 @@
 
 import chess
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QRectF
 from PyQt5.QtWidgets import QWidget
 from PyQt5.QtGui import QPixmap, QPainter, QImage
 
@@ -52,7 +52,7 @@ class QBoard(QWidget):
         piece_size = board_size/8
         
         font = painter.font()
-        font.setPixelSize(piece_size-4)
+        font.setPixelSize(max(1, round(piece_size) - 4))
         painter.setFont(font)
 
         painter.drawPixmap(0, 0, board_size, board_size, self.board_map)
@@ -60,7 +60,7 @@ class QBoard(QWidget):
             self.paint_pieces(painter, self.board, self.flipped, piece_size)
             
         if self.text:
-            painter.drawText(board_size/2-65, board_size/2-65, 130, 130, Qt.AlignCenter, self.text)
+            painter.drawText(board_size//2-65, board_size//2-65, 130, 130, Qt.AlignCenter, self.text)
             
         painter.end()
         
@@ -77,19 +77,20 @@ class QBoard(QWidget):
                     x = self.mouseMovePos.x() - self.offset_x
                     y = self.mouseMovePos.y() - self.offset_y
                     
-                # center images
+            rect = QRectF(x, y, piece_size, piece_size).toRect()
+            if p:
                 if show_ascii:
                     sym = p.unicode_symbol()
-                    painter.drawText(x, y, piece_size, piece_size, Qt.AlignCenter, sym)
+                    painter.drawText(rect, Qt.AlignCenter, sym)
                 else:
                     piece_index = PIECE_IMAGE_INDEX[p.piece_type] + (0 if p.color else 6)
-                    img = QImage.scaled(self.piece_map[piece_index], piece_size, piece_size, Qt.KeepAspectRatio)
-                    offset_x = (piece_size-img.width())/2
-                    offset_y = (piece_size-img.height())/2
-                    painter.drawImage(x+offset_x, y+offset_y, img)
+                    img = self.piece_map[piece_index].scaled(rect.size(), Qt.KeepAspectRatio)
+                    offset_x = (rect.width() - img.width()) // 2
+                    offset_y = (rect.height() - img.height()) // 2
+                    painter.drawImage(rect.x() + offset_x, rect.y() + offset_y, img)
         
             if last_move and (last_move.from_square == s or last_move.to_square == s):
-                painter.drawRect(x, y, piece_size, piece_size)
+                painter.drawRect(rect)
                         
     def mousePressEvent(self, e):
         if self.game.can_move:
@@ -143,4 +144,3 @@ class QBoard(QWidget):
 
     def setText(self, text = None):
         self.text = text
-        
