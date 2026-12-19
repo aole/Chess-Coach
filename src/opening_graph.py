@@ -117,7 +117,7 @@ class BranchCanvas(QWidget):
             if event.type() == QEvent.Enter:
                 position = self.board.copy(stack=False)
                 position.push(button.chess_move)
-            self.current.preview.setBoard(position)
+            self.current.preview.setBoard(position, self.current.preview.flipped)
             self.current.preview.update()
         return super().eventFilter(button, event)
 
@@ -170,6 +170,10 @@ class OpeningGraph(QWidget):
         layout.addLayout(controls)
         self.start = QPushButton('Start')
         self.back = QPushButton('Back')
+        self.flip = QPushButton('Flip')
+        self.flip.setCheckable(True)
+        self.flip.setToolTip('Switch between White’s and Black’s perspectives')
+        self.flip.toggled.connect(self.flip_board)
         self.play = QPushButton('Practice line')
         self.play.setObjectName('primary')
         self.start.clicked.connect(self.reset)
@@ -177,6 +181,7 @@ class OpeningGraph(QWidget):
         self.play.clicked.connect(self.practice_line)
         controls.addWidget(self.start)
         controls.addWidget(self.back)
+        controls.addWidget(self.flip)
         controls.addStretch()
         controls.addWidget(self.play)
         self.title = QLabel()
@@ -215,6 +220,11 @@ class OpeningGraph(QWidget):
         self.board.push(move)
         self.refresh()
 
+    def flip_board(self, flipped):
+        preview = self.view.widget().current.preview
+        preview.flipped = flipped
+        preview.update()
+
     def practice_line(self):
         self.practice.emit(tuple(self.board.move_stack), self.title.text())
 
@@ -233,4 +243,5 @@ class OpeningGraph(QWidget):
         canvas.chosen.connect(self.advance)
         canvas.current.clicked.connect(self.go_back)
         self.view.setWidget(canvas)
+        self.flip_board(self.flip.isChecked())
         canvas.center_node()
