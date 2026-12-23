@@ -579,7 +579,7 @@ class App(QMainWindow):
 
         self.engine_lines = EngineLines()
         self.engine_lines.hide()
-        self.opening_graph.position_changed.connect(self.engine_lines.set_position)
+        self.opening_graph.position_changed.connect(self.update_engine_position)
         self.engine_lines.add_move.connect(self.opening_graph.add_move)
         moves_check_layout.addWidget(self.engine_lines, 2)
 
@@ -607,17 +607,16 @@ class App(QMainWindow):
         tab = self.tabs.currentWidget()
         if hasattr(self, 'moves_check_widget'):
             reviewing = isinstance(tab, AnalysisTab)
-            openings = tab is self.opening_graph
-            self.check_heading.setVisible(not openings)
-            self.check_list.setVisible(not openings)
-            self.engine_lines.setVisible(openings)
-            self.moves_check_widget.setVisible(not reviewing)
+            show_engine = self.update_engine_position()
+            self.check_heading.setVisible(not show_engine)
+            self.check_list.setVisible(not show_engine)
+            self.engine_lines.setVisible(show_engine)
             self.log_heading.setVisible(not reviewing)
             self.msg_list.setVisible(not reviewing)
             self.moves_list.hide()
             self.statusBar().clearMessage()
         if isinstance(tab, QGame):
-            self.game_state_changed(tab)
+            self.show_game_moves(tab)
 
     def close_tab(self, index):
         tab = self.tabs.widget(index)
@@ -629,7 +628,26 @@ class App(QMainWindow):
             tab.closing()
             self.tabs.removeTab(index)
 
+    def update_engine_position(self):
+        tab = self.tabs.currentWidget()
+        if tab is self.opening_graph:
+            board = tab.board
+        elif isinstance(tab, TabGame):
+            board = tab.boardWidget.board
+        elif isinstance(tab, AnalysisTab):
+            board = tab.board.board
+        else:
+            return False
+        self.engine_lines.set_position(board, self.opening_graph.continuations(board))
+        return True
+
     def game_state_changed(self, qgame):
+        if qgame is not self.tabs.currentWidget():
+            return
+        self.update_engine_position()
+        self.show_game_moves(qgame)
+
+    def show_game_moves(self, qgame):
         msg = qgame.board.root().variation_san(qgame.board.move_stack)
         self.moves_list.setText(msg)
         self.moves_list.setVisible(bool(msg))
@@ -788,6 +806,8 @@ class App(QMainWindow):
         self.add_message('Shadowing game: ' + caption)
 
     def show_game_tab(self, tab, mode, caption):
+        if isinstance(tab, AnalysisTab):
+            tab.position_changed.connect(self.update_engine_position)
         index = self.tabs.addTab(tab, mode)
         self.tabs.setTabToolTip(index, caption)
         self.tabs.setCurrentIndex(index)

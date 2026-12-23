@@ -83,7 +83,7 @@ class OpeningEngine(QThread):
 
 
 class EngineLines(QWidget):
-    add_move = pyqtSignal(object)
+    add_move = pyqtSignal(object, object)
 
     def __init__(self):
         super().__init__()
@@ -122,7 +122,7 @@ class EngineLines(QWidget):
 
     def set_position(self, board, children):
         self.children = children
-        if self.board.move_stack == board.move_stack and self.latest:
+        if self.latest and self.board == board and self.board.move_stack == board.move_stack:
             self.display(self.generation, self.latest)
             return
         self.board = board.copy()
@@ -131,7 +131,7 @@ class EngineLines(QWidget):
     def add_suggestion(self, url):
         generation, uci = url.path().split('/')
         if generation == str(self.generation):
-            self.add_move.emit(chess.Move.from_uci(uci))
+            self.add_move.emit(self.board, chess.Move.from_uci(uci))
 
     def showEvent(self, event):
         super().showEvent(event)

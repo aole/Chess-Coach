@@ -159,12 +159,13 @@ class PgnEdit(QPlainTextEdit):
 
 
 class AnalysisTab(QWidget):
+    position_changed = pyqtSignal()
     can_move = False
 
     def __init__(self):
         super().__init__()
         self.worker = None
-        self.positions = []
+        self.review_moves = []
         self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
         entry = QHBoxLayout()
@@ -236,13 +237,14 @@ class AnalysisTab(QWidget):
         self.editor.textChanged.connect(self.reset_review)
 
     def reset_review(self):
-        self.positions = []
+        self.review_moves = []
         self.table.setRowCount(0)
         self.graph.values = []
         self.graph.index = 0
         self.graph.update()
         self.board.setBoard(chess.Board(), self.board.flipped)
         self.board.update()
+        self.position_changed.emit()
         self.summary.setText("Estimated accuracy   •   White —   /   Black —")
         self.status.setText("Select Analyze game to begin.")
         self.detail.clear()
@@ -327,11 +329,12 @@ class AnalysisTab(QWidget):
             return
         board = self.game.board()
         self.graph.values = scores
-        self.positions = [board.copy()]
+        self.review_moves = list(self.game.mainline_moves())
+        self.board.setBoard(board.copy(), self.board.flipped)
         totals = {chess.WHITE: [], chess.BLACK: []}
         rows = [("Start", scores[0].label, "", "", "")]
         misses = critical = 0
-        for i, move in enumerate(self.game.mainline_moves(), 1):
+        for i, move in enumerate(self.review_moves, 1):
             before, after = scores[i-1], scores[i]
             played = board.san(move)
             prefix = f"{board.fullmove_number}." if board.turn else f"{board.fullmove_number}..."
@@ -349,7 +352,6 @@ class AnalysisTab(QWidget):
             rows.append((prefix + " " + played, after.label, before.best,
                          f"{accuracy:.1f}%", " · ".join(tags)))
             board.push(move)
-            self.positions.append(board.copy(stack=1))
 
         def average(color):
             values = totals[color]
@@ -376,14 +378,20 @@ class AnalysisTab(QWidget):
         self.board.update()
 
     def select(self, index):
-        if 0 <= index < len(self.positions):
+        if 0 <= index < self.table.rowCount():
             self.table.setCurrentCell(index, 0)
 
     def show_position(self, row, column, previous_row, previous_column):
-        if not 0 <= row < len(self.positions):
+        if not 0 <= row < self.table.rowCount():
             return
-        self.board.setBoard(self.positions[row], self.board.flipped)
+        # Retain the full path for repetition detection and saving opening lines.
+        board = self.board.board
+        while len(board.move_stack) > row:
+            board.pop()
+        for move in self.review_moves[len(board.move_stack):row]:
+            board.push(move)
         self.board.update()
+        self.position_changed.emit()
         self.graph.index = row
         self.graph.update()
         scores = self.graph.values

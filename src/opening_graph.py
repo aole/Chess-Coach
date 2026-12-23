@@ -178,7 +178,7 @@ class BranchView(QScrollArea):
 
 class OpeningGraph(QWidget):
     practice = pyqtSignal(object, str)
-    position_changed = pyqtSignal(object, object)
+    position_changed = pyqtSignal()
 
     def __init__(self):
         super().__init__()
@@ -262,11 +262,22 @@ class OpeningGraph(QWidget):
             return
         self.rebuild(lines, position)
 
-    def add_move(self, move):
-        if not self.editable or move in self.path[-1].children or move not in self.board.legal_moves:
+    def continuations(self, board):
+        if not self.editable or board.root() != chess.Board():
+            return None
+        node = self.path[0]
+        for move in board.move_stack:
+            node = node.children.get(move)
+            if node is None:
+                return {}
+        return node.children
+
+    def add_move(self, board, move):
+        children = self.continuations(board)
+        if children is None or move in children or move not in board.legal_moves:
             return
-        position = tuple(self.board.move_stack)
-        self.save_lines(self.lines | {position + (move,)}, position)
+        line = tuple(board.move_stack) + (move,)
+        self.save_lines(self.lines | {line}, tuple(self.board.move_stack))
 
     def remove_line(self):
         position = tuple(self.board.move_stack)
@@ -325,4 +336,4 @@ class OpeningGraph(QWidget):
         self.view.setWidget(canvas)
         self.flip_board(self.flip.isChecked())
         canvas.center_node()
-        self.position_changed.emit(self.board, branch.children if self.editable else None)
+        self.position_changed.emit()
