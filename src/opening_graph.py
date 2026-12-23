@@ -1,14 +1,33 @@
 """Explore the opening book one branching position at a time."""
 
+import json
+
 import chess
-from PyQt5.QtCore import QEvent, Qt, pyqtSignal
+from PyQt5.QtCore import QEvent, QIODevice, QSaveFile, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QAbstractButton, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
-    QVBoxLayout, QWidget,
+    QMessageBox, QVBoxLayout, QWidget,
 )
 
 from qboard import QBoard
+from paths import ASSET_DIR
+
+
+def encode_lines(lines):
+    return sorted(' '.join(move.uci() for move in line) for line in lines)
+
+
+def decode_lines(lines):
+    result = set()
+    for line in lines:
+        board = chess.Board()
+        for move in line.split():
+            board.push_uci(move)
+        if not board.move_stack:
+            raise ValueError('Empty opening line')
+        result.add(tuple(board.move_stack))
+    return result
 
 
 class Branch:
@@ -159,11 +178,13 @@ class BranchView(QScrollArea):
 
 class OpeningGraph(QWidget):
     practice = pyqtSignal(object, str)
-    position_changed = pyqtSignal(object)
+    position_changed = pyqtSignal(object, object)
 
     def __init__(self):
         super().__init__()
         self.board = chess.Board()
+        self.edits_file = ASSET_DIR / 'opening-edits.json'
+        self.editable = False
         self.path = [Branch()]
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
@@ -176,6 +197,9 @@ class OpeningGraph(QWidget):
         self.flip.setToolTip('Switch between White’s and Black’s perspectives')
         self.flip.toggled.connect(self.flip_board)
         self.play = QPushButton('Practice line')
+        self.remove = QPushButton('Remove line…')
+        self.remove.setToolTip('Remove the current move and all its continuations')
+        self.remove.clicked.connect(self.remove_line)
         self.play.setObjectName('primary')
         self.start.clicked.connect(self.reset)
         self.back.clicked.connect(self.go_back)
@@ -184,6 +208,7 @@ class OpeningGraph(QWidget):
         controls.addWidget(self.back)
         controls.addWidget(self.flip)
         controls.addStretch()
+        controls.addWidget(self.remove)
         controls.addWidget(self.play)
         self.title = QLabel()
         self.title.setProperty('heading', True)
@@ -199,12 +224,65 @@ class OpeningGraph(QWidget):
         self.title.setText('Loading openings…')
 
     def set_book(self, openings):
-        root = Branch()
-        for moves, name in openings.items():
-            root.add(moves, name)
-        self.path = [root]
+        self.original = openings
+        lines = set(openings)
+        try:
+            if self.edits_file.exists():
+                edits = json.loads(self.edits_file.read_text(encoding='utf-8'))
+                lines = (lines - decode_lines(edits['removed'])) | decode_lines(edits['added'])
+            self.editable = True
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            self.editable = False
+            QMessageBox.warning(self, 'Opening edits', f'Editing disabled. Cannot read {self.edits_file}: {error}')
+        self.rebuild(lines, ())
         self.setEnabled(True)
-        self.reset()
+
+    def rebuild(self, lines, position):
+        self.lines = lines
+        root = Branch()
+        for moves, name in self.original.items():
+            if moves in lines:
+                root.add(moves, name)
+        for moves in sorted(lines - self.original.keys(), key=lambda line: tuple(m.uci() for m in line)):
+            root.add(moves, 'Custom line')
+        self.board.reset()
+        self.path = [root]
+        for move in position:
+            self.path.append(self.path[-1].children[move])
+            self.board.push(move)
+        self.refresh()
+
+    def save_lines(self, lines, position):
+        edits = {'added': encode_lines(lines - self.original.keys()),
+                 'removed': encode_lines(self.original.keys() - lines)}
+        data = json.dumps(edits, indent=2).encode('utf-8')
+        file = QSaveFile(str(self.edits_file))
+        if not file.open(QIODevice.WriteOnly) or file.write(data) != len(data) or not file.commit():
+            QMessageBox.warning(self, 'Cannot save openings', file.errorString())
+            return
+        self.rebuild(lines, position)
+
+    def add_move(self, move):
+        if not self.editable or move in self.path[-1].children or move not in self.board.legal_moves:
+            return
+        position = tuple(self.board.move_stack)
+        self.save_lines(self.lines | {position + (move,)}, position)
+
+    def remove_line(self):
+        position = tuple(self.board.move_stack)
+        if not self.editable or not position:
+            return
+        remaining = {line for line in self.lines if line[:len(position)] != position}
+        count = len(self.lines) - len(remaining)
+        prompt = (f'Remove {self.line.text()} and all its continuations?\n\n'
+                  f'Opening lines affected: {count:,}')
+        if QMessageBox.question(self, 'Remove line', prompt, QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        parent = position[:-1]
+        if parent and not any(line[:len(parent)] == parent for line in remaining):
+            remaining.add(parent)
+        self.save_lines(remaining, parent)
 
     def reset(self):
         self.board.reset()
@@ -231,6 +309,7 @@ class OpeningGraph(QWidget):
 
     def refresh(self):
         branch = self.path[-1]
+        self.remove.setEnabled(self.editable and bool(self.board.move_stack))
         for button in (self.start, self.back, self.play):
             button.setEnabled(bool(self.board.move_stack))
         self.title.setText(branch.name or ('Opening variation' if self.board.move_stack
@@ -246,4 +325,4 @@ class OpeningGraph(QWidget):
         self.view.setWidget(canvas)
         self.flip_board(self.flip.isChecked())
         canvas.center_node()
-        self.position_changed.emit(self.board)
+        self.position_changed.emit(self.board, branch.children if self.editable else None)

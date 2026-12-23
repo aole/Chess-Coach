@@ -4,9 +4,9 @@ from queue import Empty, Queue
 
 import chess
 import chess.engine
-from PyQt5.QtCore import QThread, pyqtSignal
+from PyQt5.QtCore import QThread, Qt, pyqtSignal
 from PyQt5.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QSpinBox, QTextBrowser, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QHBoxLayout, QLabel, QSpinBox, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from paths import ASSET_DIR
@@ -20,13 +20,13 @@ def format_lines(board, variations):
         score = info['score'].white()
         value = f'#{score.mate():+d}' if score.is_mate() else f'{score.score()/100:+.2f}'
         moves = board.variation_san(info['pv'])
-        lines.append(f'<p><b style="color:#61decb">{value}</b>'
-                     f' &nbsp; Depth {info["depth"]}<br>{moves}</p>')
-    return ''.join(lines)
+        move = info['pv'][0]
+        lines.append((move, board.san(move), value, info['depth'], moves))
+    return lines
 
 
 class OpeningEngine(QThread):
-    updated = pyqtSignal(int, str)
+    updated = pyqtSignal(int, object)
     failed = pyqtSignal(int, str)
 
     def __init__(self, parent):
@@ -60,16 +60,16 @@ class OpeningEngine(QThread):
                         if engine is None:
                             engine = chess.engine.SimpleEngine.popen_uci(str(ASSET_DIR / 'stockfish.exe'))
                         search = engine.analysis(board, limit=None, multipv=min(count, board.legal_moves.count()))
-                        previous = ''
+                        previous = []
                     else:
                         # Consume queued updates, then render one snapshot for all ranks.
                         while not search.would_block():
                             if search.next() is None:
                                 break
-                        html = format_lines(board, search.multipv)
-                        if html and html != previous:
-                            self.updated.emit(generation, html)
-                            previous = html
+                        lines = format_lines(board, search.multipv)
+                        if lines and lines != previous:
+                            self.updated.emit(generation, lines)
+                            previous = lines
                 except (OSError, TimeoutError, chess.engine.EngineError, ValueError) as error:
                     if engine:
                         engine.close()
@@ -83,9 +83,13 @@ class OpeningEngine(QThread):
 
 
 class EngineLines(QWidget):
+    add_move = pyqtSignal(object)
+
     def __init__(self):
         super().__init__()
         self.board = chess.Board()
+        self.children = None
+        self.latest = []
         self.generation = 0
         self.worker = OpeningEngine(self)
         self.worker.updated.connect(self.display)
@@ -108,15 +112,26 @@ class EngineLines(QWidget):
         controls.addWidget(self.count)
         layout.addLayout(controls)
         self.results = QTextBrowser()
+        self.results.setOpenLinks(False)
+        self.results.anchorClicked.connect(self.add_suggestion)
         self.results.setToolTip('Positive scores favor White. # indicates mate.')
         self.results.setPlaceholderText('Enable analysis to see Stockfish continuations.')
         layout.addWidget(self.results)
         self.analyze.toggled.connect(self.refresh)
         self.count.valueChanged.connect(self.refresh)
 
-    def set_position(self, board):
+    def set_position(self, board, children):
+        self.children = children
+        if self.board.move_stack == board.move_stack and self.latest:
+            self.display(self.generation, self.latest)
+            return
         self.board = board.copy()
         self.refresh()
+
+    def add_suggestion(self, url):
+        generation, uci = url.path().split('/')
+        if generation == str(self.generation):
+            self.add_move.emit(chess.Move.from_uci(uci))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -128,6 +143,7 @@ class EngineLines(QWidget):
 
     def stop(self):
         self.generation += 1
+        self.latest = []
         self.results.clear()
         if self.worker.isRunning():
             self.worker.requests.put((self.generation, None, 0))
@@ -141,16 +157,24 @@ class EngineLines(QWidget):
             self.results.setPlainText(f'Game over · {self.board.result()}')
             return
         self.generation += 1
+        self.latest = []
         self.results.setPlainText('Analyzing…')
         if not self.worker.isRunning():
             self.worker.start()
         self.worker.requests.put((self.generation, self.board, self.count.value()))
 
-    def display(self, generation, html):
-        if generation == self.generation:
+    def display(self, generation, lines):
+        if generation == self.generation and not QApplication.mouseButtons() & Qt.LeftButton:
+            self.latest = lines
+            html = []
+            for move, san, value, depth, moves in lines:
+                action = ('' if self.children is None else 'In openings' if move in self.children else
+                          f'<a style="color:#61decb" href="{generation}/{move.uci()}">+ Add {san}</a>')
+                html.append(f'<p><b style="color:#61decb">{value}</b>'
+                            f' &nbsp; Depth {depth} &nbsp; {action}<br>{moves}</p>')
             scroll = self.results.verticalScrollBar()
             position = scroll.value()
-            self.results.setHtml(html)
+            self.results.setHtml(''.join(html))
             scroll.setValue(position)
 
     def show_error(self, generation, message):

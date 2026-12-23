@@ -580,6 +580,7 @@ class App(QMainWindow):
         self.engine_lines = EngineLines()
         self.engine_lines.hide()
         self.opening_graph.position_changed.connect(self.engine_lines.set_position)
+        self.engine_lines.add_move.connect(self.opening_graph.add_move)
         moves_check_layout.addWidget(self.engine_lines, 2)
 
         heading = self.check_heading = QLabel("Position checklist")
