@@ -20,6 +20,7 @@ from engine_lines import EngineLines
 from qboard import QBoard, bind_move_keys, board_button
 from theme import apply_dark_theme
 from analysis_tab import AnalysisTab, parse_game, read_pgn_file
+from chess_com import ChessComTab
 
 from client import Client
 from server import Server
@@ -585,6 +586,10 @@ class App(QMainWindow):
         self.tabs.addTab(games_tab, "Games")
         self.populate_game_list_from_pgn(ASSET_DIR / 'games.pgn')
 
+        self.chess_com = ChessComTab(self.settings)
+        self.chess_com.open_requested.connect(self.open_pgn)
+        self.tabs.addTab(self.chess_com, "Chess.com")
+
         self.tabs.addTab(self.opening_graph, "Openings")
         
         self.tabs.addTab(self.tactics_list, "Tactics")
@@ -849,22 +854,33 @@ class App(QMainWindow):
                 text = read_pgn_file(path)
             else:
                 text = QApplication.clipboard().text()
+        except OSError as exc:
+            QMessageBox.warning(self, mode, str(exc))
+            return
+        self.open_pgn(mode, text)
+
+    def open_pgn(self, mode, text, player=""):
+        try:
             game = parse_game(text)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, mode, str(exc))
             return
 
         caption = f"{game.headers['White']} vs {game.headers['Black']}"
+        flipped = bool(player) and game.headers["Black"].casefold() == player.casefold()
         if mode == "Shadow":
-            self.open_shadow(game, caption)
+            self.open_shadow(game, caption, flipped)
         else:
-            tab = AnalysisTab()
+            tab = AnalysisTab(self.opening_graph, self.is_book_move)
+            tab.board.flipped = flipped
             tab.editor.setPlainText(text)
             self.show_game_tab(tab, "Analyze", caption)
             tab.start_review(game)
 
-    def open_shadow(self, game, caption):
+    def open_shadow(self, game, caption, flipped=False):
         tab = QGame(self, game, caption, choose_side=True)
+        if flipped:
+            tab.boardWidget.flip()
         self.engine_lines.analyze.setChecked(False)
         self.show_game_tab(tab, "Shadow", caption)
         self.add_message('Shadowing game: ' + caption)

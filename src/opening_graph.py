@@ -177,6 +177,7 @@ class BranchView(QScrollArea):
 
 
 class OpeningGraph(QWidget):
+    book_changed = pyqtSignal()
     practice = pyqtSignal(object, str)
     position_changed = pyqtSignal()
 
@@ -257,6 +258,7 @@ class OpeningGraph(QWidget):
             self.path.append(self.path[-1].children[move])
             self.board.push(move)
         self.refresh()
+        self.book_changed.emit()
 
     def save_lines(self, lines, position):
         edits = {'added': encode_lines(lines - self.original.keys()),

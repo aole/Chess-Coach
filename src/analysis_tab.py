@@ -9,7 +9,7 @@ import chess.pgn
 from PyQt5.QtCore import QPointF, Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import (
-    QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -162,8 +162,12 @@ class AnalysisTab(QWidget):
     position_changed = pyqtSignal()
     can_move = False
 
-    def __init__(self):
+    def __init__(self, openings, is_book_move):
         super().__init__()
+        self.openings = openings
+        self.is_book_move = is_book_move
+        openings.book_changed.connect(self.update_book_moves)
+        self.redo = []
         self.worker = None
         self.review_moves = []
         self.setAcceptDrops(True)
@@ -194,23 +198,26 @@ class AnalysisTab(QWidget):
         left = QVBoxLayout()
         body.addLayout(left, 5)
         self.board = QBoard(self)
+        self.board.addMoveListener(self)
         self.board.setBoard(chess.Board())
         self.board.setMinimumSize(240, 240)
         left.addWidget(self.board, 1)
         navigation = QHBoxLayout()
         left.addLayout(navigation)
-        bind_move_keys(self, lambda: self.select(self.graph.index - 1),
-                       lambda: self.select(self.graph.index + 1))
+        bind_move_keys(self, lambda: self.step(-1), lambda: self.step(1))
         navigation.addStretch()
         for title, delta in [("Start", None), ("Previous", -1), ("Next", 1)]:
             button = board_button(title.lower(), title)
-            button.clicked.connect(lambda checked, step=delta: self.select(
-                0 if step is None else self.graph.index + step))
+            button.clicked.connect(lambda checked, step=delta: self.step(step))
             navigation.addWidget(button)
         flip = board_button("flip", "Flip board")
         flip.clicked.connect(self.board.flip)
         navigation.addWidget(flip)
         navigation.addStretch()
+        self.return_button = QPushButton("Return to game")
+        self.return_button.clicked.connect(lambda: self.select(self.graph.index))
+        self.return_button.hide()
+        left.addWidget(self.return_button)
 
         right = QVBoxLayout()
         body.addLayout(right, 6)
@@ -230,9 +237,11 @@ class AnalysisTab(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().hide()
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.currentCellChanged.connect(self.show_position)
+        self.table.cellClicked.connect(self.select)
         right.addWidget(self.table, 2)
         self.detail = QLabel("Select a move to see the resulting position. Previous shows the position before it.")
         self.detail.setWordWrap(True)
@@ -241,6 +250,9 @@ class AnalysisTab(QWidget):
         self.editor.textChanged.connect(self.reset_review)
 
     def reset_review(self):
+        self.can_move = False
+        self.redo.clear()
+        self.return_button.hide()
         self.review_moves = []
         self.table.setRowCount(0)
         self.graph.values = []
@@ -366,7 +378,8 @@ class AnalysisTab(QWidget):
         white = headers["White"] if headers["White"] != "?" else "White"
         black = headers["Black"] if headers["Black"] != "?" else "Black"
         self.status.setText(f"{white} vs {black}   ·   {self.total} half-moves   ·   "
-                            f"Missed opportunities {misses}   ·   Critical moments {critical}")
+                            f"Missed opportunities {misses}   ·   Critical moments {critical}   ·   "
+                            "Drag pieces to explore a variation.")
         self.table.setRowCount(len(rows))
         for i, row in enumerate(rows):
             for j, text in enumerate(row):
@@ -375,18 +388,96 @@ class AnalysisTab(QWidget):
                     item.setBackground(QColor("#493521"))
                     item.setForeground(QColor("#ffc476"))
                 self.table.setItem(i, j, item)
+        self.moments = [row[-1] for row in rows]
+        self.update_book_moves()
+        self.can_move = True
         self.select(next((i for i, row in enumerate(rows) if row[-1]), 0))
+
+    def update_book_moves(self):
+        if not self.review_moves:
+            return
+        board = self.game.board()
+        branches = self.openings.continuations(board) or {}
+        name = ""
+        for row, move in enumerate(self.review_moves, 1):
+            branch = branches.get(move)
+            tags = self.moments[row]
+            if branch or self.is_book_move(board, move):
+                if branch and branch.name:
+                    name = branch.name
+                label = f"Book move · {name}" if name else "Book move"
+                tags = f"{label} · {tags}" if tags else label
+            item = self.table.item(row, 4)
+            item.setText(tags)
+            item.setToolTip(tags)
+            branches = branch.children if branch else {}
+            board.push(move)
+
+    @property
+    def exploring(self):
+        return self.can_move and (bool(self.redo) or len(self.board.board.move_stack) > self.graph.index)
+
+    def userMoved(self, uci_move):
+        board = self.board.board
+        if not self.can_move or board.is_game_over():
+            return
+        move = chess.Move.from_uci(uci_move)
+        if board.piece_type_at(move.from_square) == chess.PAWN and chess.square_rank(move.to_square) in (0, 7):
+            move.promotion = chess.QUEEN
+            if move not in board.legal_moves:
+                return
+            choices = {chess.piece_name(piece).title(): piece for piece in
+                       (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)}
+            choice, ok = QInputDialog.getItem(self, "Promotion", "Promote to", list(choices), 0, False)
+            if not ok:
+                return
+            move.promotion = choices[choice]
+        if move not in board.legal_moves:
+            return
+        if not self.exploring:
+            self.variation_base = board.copy(stack=False)
+        self.redo.clear()
+        board.push(move)
+        self.show_variation()
+
+    def step(self, delta):
+        if delta is None:
+            self.select(0)
+        elif not self.exploring:
+            self.select(self.graph.index + delta)
+        elif delta < 0:
+            if len(self.board.board.move_stack) == self.graph.index:
+                self.select(max(0, self.graph.index - 1))
+                return
+            self.redo.append(self.board.board.pop())
+            self.show_variation()
+        elif self.redo:
+            self.board.board.push(self.redo.pop())
+            self.show_variation()
+
+    def show_variation(self):
+        self.return_button.show()
+        board = self.board.board
+        line = self.variation_base.variation_san(board.move_stack[self.graph.index:])
+        self.detail.setText("Variation · " + (line or "Starting position of variation"))
+        self.board.update()
+        self.position_changed.emit()
 
     def select(self, index):
         if 0 <= index < self.table.rowCount():
-            self.table.setCurrentCell(index, 0)
+            if self.table.currentRow() == index and self.exploring:
+                self.show_position(index)
+            else:
+                self.table.setCurrentCell(index, 0)
 
-    def show_position(self, row, column, previous_row, previous_column):
+    def show_position(self, row):
         if not 0 <= row < self.table.rowCount():
             return
         # Retain the full path for repetition detection and saving opening lines.
         board = self.board.board
-        while len(board.move_stack) > row:
+        self.redo.clear()
+        self.return_button.hide()
+        while len(board.move_stack) > min(row, self.graph.index):
             board.pop()
         for move in self.review_moves[len(board.move_stack):row]:
             board.push(move)

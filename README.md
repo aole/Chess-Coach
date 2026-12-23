@@ -4,6 +4,7 @@ Run `python src/main.py` from the project root with the dependencies in `require
 
 ## Features
 
+- **Chess.com** — Enter a public username and press **Enter** or **Fetch games**. The latest available month opens first. Choose another month to browse older games. Double-click a game to analyze it or select **Shadow** to play along. Only completed standard chess games are shown. No login is needed.
 - **New game** — Choose **File → New** to play both sides on a fresh board.
 - **Games** — Search by player, opening, ECO code, or result (`white win`, `black win`, `tie`). Combine terms such as `Carlsen white win`. Search tolerates minor spelling mistakes. Hover over a game to see its opening and double-click to open a Shadow tab. Use **File → Load Games Collection** to replace the list with your own PGN collection.
 - **Shadow** — Choose **Tools → Shadow → Open from Clipboard** or **Open from File** for a single PGN game. In each Shadow tab, choose **Play as White** or **Play as Black** before the first move. The app plays the other side.
@@ -16,7 +17,8 @@ Run `python src/main.py` from the project root with the dependencies in `require
 - **Thinking checklist** — Review checks, captures, threats, and king safety before making a move.
 - **Position analysis** — Choose **File → Analyze Position** in a game tab to see Stockfish’s evaluation and suggested continuation.
 - **Game analysis** — Choose **Tools → Analyze → Open from Clipboard** or **Open from File** to start reviewing a single PGN game. Each game opens in its own closable Analyze tab. You can also paste or drop a replacement PGN into an existing tab and select **Analyze game**.
-- **Evaluation graph** — Drag across the graph or select a move in the table to see the position and Stockfish’s suggested line.
+- **Evaluation graph** — Drag across the graph or select a move in the table to see the position and Stockfish’s suggested line. The **Moment** column marks book moves and shows opening names when available. Chess.com games open with the searched player at the bottom. Evaluations remain White-relative.
+- **Explore variations** — After analysis, drag pieces to try moves for either side. Use **Previous** and **Next** to undo and replay variation moves. Choose **Return to game** or select a recorded move to leave the variation. The original PGN and scores stay unchanged.
 - **Board controls** — Ranks appear on the left and files along the bottom. Use the circular arrows to flip the board. Hover over a navigation icon to see its action. Use **←** and **→** to step through moves in games, training, reviews, and Openings. In games and training, **Start** and **End** jump to the first and latest positions. Playing a different move in a free game replaces the later moves. In training, return to **End** to resume play.
 - **Server** — Create or join a server to see the list of connected users.
 
