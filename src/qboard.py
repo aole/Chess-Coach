@@ -2,14 +2,31 @@ import traceback
 
 import chess
 
-from PyQt5.QtCore import Qt, QRectF, QVariantAnimation, QEasingCurve
-from PyQt5.QtWidgets import QWidget
-from PyQt5.QtGui import QColor, QPixmap, QPainter
+from PyQt5.QtCore import Qt, QRectF, QVariantAnimation, QEasingCurve, QSize
+from PyQt5.QtWidgets import QWidget, QShortcut, QPushButton
+from PyQt5.QtGui import QColor, QPixmap, QPainter, QKeySequence, QIcon
 
 from paths import ASSET_DIR
 
 # Sprite columns are king, queen, bishop, knight, rook, pawn.
 PIECE_IMAGE_INDEX = [0, 5, 3, 2, 4, 1, 0]
+
+
+def board_button(icon, label):
+    button = QPushButton()
+    button.setIcon(QIcon(str(ASSET_DIR / "images" / f"{icon}.svg")))
+    button.setIconSize(QSize(20, 20))
+    button.setAccessibleName(label)
+    button.setToolTip(label)
+    return button
+
+
+def bind_move_keys(tab, previous, next_move):
+    for key, action in ((Qt.Key_Left, previous), (Qt.Key_Right, next_move)):
+        shortcut = QShortcut(QKeySequence(key), tab)
+        shortcut.setContext(Qt.WindowShortcut)
+        shortcut.activated.connect(action)
+
 
 class QBoard(QWidget):
     def __init__(self, game):
@@ -44,8 +61,15 @@ class QBoard(QWidget):
         
     def setBoard(self, board, flipped=False):
         self._stop_animation()
+        self.from_square = -1
         self.board = board
         self.flipped = flipped
+        self.update()
+
+    def flip(self):
+        self.from_square = -1
+        self.flipped = not self.flipped
+        self.update()
 
     def animate_move(self, move):
         # Keep the pre-move pieces until landing, including any captured piece.
@@ -63,16 +87,32 @@ class QBoard(QWidget):
         self.animation.stop()
         self.pending_moves.clear()
         
+    def _board_geometry(self):
+        size = min(self.width(), self.height())
+        border = min(28, max(10, round(size / 26)), size // 4)
+        return (self.width() - size) // 2, (self.height() - size) // 2, border, size - 2 * border
+
     def paintEvent(self, e):
         painter = QPainter()
         painter.begin(self)
         
-        board_size = min(self.width(), self.height())
+        x, y, border, board_size = self._board_geometry()
+        painter.translate(x + border, y + border)
+        outer = board_size + 2 * border
+        painter.fillRect(-border, -border, outer, outer, QColor("#293547"))
+        painter.setPen(QColor("#e6edf6"))
         piece_size = board_size/8
         
         font = painter.font()
-        font.setPixelSize(max(1, round(piece_size) - 4))
+        font.setBold(True)
+        font.setPixelSize(max(1, round(border * 0.68)))
         painter.setFont(font)
+        for i in range(8):
+            index = 7 - i if self.flipped else i
+            painter.drawText(QRectF(i * piece_size, board_size, piece_size, border),
+                             Qt.AlignCenter, chess.FILE_NAMES[index])
+            painter.drawText(QRectF(-border, i * piece_size, border, piece_size),
+                             Qt.AlignCenter, chess.RANK_NAMES[7 - index])
 
         painter.drawPixmap(0, 0, board_size, board_size, self.board_map)
         if self.board:
@@ -80,6 +120,9 @@ class QBoard(QWidget):
             self.paint_pieces(painter, self.board, self.flipped, piece_size)
             
         if self.text:
+            font.setPixelSize(max(1, round(piece_size) - 4))
+            painter.setFont(font)
+            painter.setPen(Qt.black)
             painter.drawText(board_size//2-65, board_size//2-65, 130, 130, Qt.AlignCenter, self.text)
             
         painter.end()
@@ -116,7 +159,7 @@ class QBoard(QWidget):
         for s, p in pieces.items():
             rect = square_rect(s)
             if s == self.from_square and self.mouseMovePos:
-                rect.moveTo(self.mouseMovePos.x() - self.offset_x, self.mouseMovePos.y() - self.offset_y)
+                rect.translate(self.mouseMovePos - self.drag_start)
             draw_piece(p, rect)
 
         for p, start, end in moving:
@@ -126,11 +169,12 @@ class QBoard(QWidget):
             draw_piece(p, rect)
         
     def _square_at(self, pos):
-        size = min(self.width(), self.height())
-        if not (0 <= pos.x() < size and 0 <= pos.y() < size):
+        x, y, border, size = self._board_geometry()
+        dx, dy = pos.x() - x - border, pos.y() - y - border
+        if not (0 <= dx < size and 0 <= dy < size):
             return -1
-        column = pos.x() * 8 // size
-        row = pos.y() * 8 // size
+        column = dx * 8 // size
+        row = dy * 8 // size
         if self.flipped:
             return chess.square(7 - column, row)
         return chess.square(column, 7 - row)
@@ -140,9 +184,7 @@ class QBoard(QWidget):
         self.from_square = self._square_at(e.pos()) if self.game.can_move else -1
         if self.from_square >= 0:
             self.mouseMovePos = e.pos()
-            piece_size = min(self.width(), self.height()) / 8
-            self.offset_x = e.pos().x() % piece_size
-            self.offset_y = e.pos().y() % piece_size
+            self.drag_start = e.pos()
 
             for listener in self.mousePressListeners:
                 listener.mousePressed(self.from_square)

@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
     QMessageBox, QVBoxLayout, QWidget,
 )
 
-from qboard import QBoard
+from qboard import QBoard, bind_move_keys, board_button
 from paths import ASSET_DIR
 
 
@@ -190,9 +190,13 @@ class OpeningGraph(QWidget):
         layout.setContentsMargins(0, 6, 0, 0)
         controls = QHBoxLayout()
         layout.addLayout(controls)
-        self.start = QPushButton('Start')
-        self.back = QPushButton('Back')
-        self.flip = QPushButton('Flip')
+        self.start = board_button('start', 'Start')
+        self.back = board_button('previous', 'Back (←)')
+        self.future = []
+        self.forward = board_button('next', 'Forward (→)')
+        self.forward.clicked.connect(lambda: self.advance(self.future[-1]))
+        bind_move_keys(self, self.back.click, self.forward.click)
+        self.flip = board_button('flip', 'Flip board')
         self.flip.setCheckable(True)
         self.flip.setToolTip('Switch between White’s and Black’s perspectives')
         self.flip.toggled.connect(self.flip_board)
@@ -206,6 +210,7 @@ class OpeningGraph(QWidget):
         self.play.clicked.connect(self.practice_line)
         controls.addWidget(self.start)
         controls.addWidget(self.back)
+        controls.addWidget(self.forward)
         controls.addWidget(self.flip)
         controls.addStretch()
         controls.addWidget(self.remove)
@@ -246,6 +251,7 @@ class OpeningGraph(QWidget):
         for moves in sorted(lines - self.original.keys(), key=lambda line: tuple(m.uci() for m in line)):
             root.add(moves, 'Custom line')
         self.board.reset()
+        self.future.clear()
         self.path = [root]
         for move in position:
             self.path.append(self.path[-1].children[move])
@@ -296,16 +302,21 @@ class OpeningGraph(QWidget):
         self.save_lines(remaining, parent)
 
     def reset(self):
+        self.future.extend(reversed(self.board.move_stack))
         self.board.reset()
         self.path = self.path[:1]
         self.refresh()
 
     def go_back(self):
-        self.board.pop()
+        self.future.append(self.board.pop())
         self.path.pop()
         self.refresh()
 
     def advance(self, move):
+        if self.future and self.future[-1] == move:
+            self.future.pop()
+        else:
+            self.future.clear()
         self.path.append(self.path[-1].children[move])
         self.board.push(move)
         self.refresh()
@@ -319,6 +330,7 @@ class OpeningGraph(QWidget):
         self.practice.emit(tuple(self.board.move_stack), self.title.text())
 
     def refresh(self):
+        self.forward.setEnabled(bool(self.future))
         branch = self.path[-1]
         self.remove.setEnabled(self.editable and bool(self.board.move_stack))
         for button in (self.start, self.back, self.play):

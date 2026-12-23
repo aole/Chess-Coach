@@ -17,7 +17,7 @@ Run `python src/main.py` from the project root with the dependencies in `require
 - **Position analysis** — Choose **File → Analyze Position** in a game tab to see Stockfish’s evaluation and suggested continuation.
 - **Game analysis** — Choose **Tools → Analyze → Open from Clipboard** or **Open from File** to start reviewing a single PGN game. Each game opens in its own closable Analyze tab. You can also paste or drop a replacement PGN into an existing tab and select **Analyze game**.
 - **Evaluation graph** — Drag across the graph or select a move in the table to see the position and Stockfish’s suggested line.
-- **Board controls** — Use **Start**, **Previous**, and **Next** to navigate a review, or **Flip** to switch perspectives.
+- **Board controls** — Ranks appear on the left and files along the bottom. Use the circular arrows to flip the board. Hover over a navigation icon to see its action. Use **←** and **→** to step through moves in games, training, reviews, and Openings. In games and training, **Start** and **End** jump to the first and latest positions. Playing a different move in a free game replaces the later moves. In training, return to **End** to resume play.
 - **Server** — Create or join a server to see the list of connected users.
 
 ## Shadow mode

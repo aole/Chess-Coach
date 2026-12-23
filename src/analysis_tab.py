@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (
 )
 
 from paths import ASSET_DIR
-from qboard import QBoard
+from qboard import QBoard, bind_move_keys, board_button
 
 
 def read_pgn_file(path):
@@ -199,14 +199,18 @@ class AnalysisTab(QWidget):
         left.addWidget(self.board, 1)
         navigation = QHBoxLayout()
         left.addLayout(navigation)
+        bind_move_keys(self, lambda: self.select(self.graph.index - 1),
+                       lambda: self.select(self.graph.index + 1))
+        navigation.addStretch()
         for title, delta in [("Start", None), ("Previous", -1), ("Next", 1)]:
-            button = QPushButton(title)
+            button = board_button(title.lower(), title)
             button.clicked.connect(lambda checked, step=delta: self.select(
                 0 if step is None else self.graph.index + step))
             navigation.addWidget(button)
-        flip = QPushButton("Flip")
-        flip.clicked.connect(self.flip_board)
+        flip = board_button("flip", "Flip board")
+        flip.clicked.connect(self.board.flip)
         navigation.addWidget(flip)
+        navigation.addStretch()
 
         right = QVBoxLayout()
         body.addLayout(right, 6)
@@ -372,10 +376,6 @@ class AnalysisTab(QWidget):
                     item.setForeground(QColor("#ffc476"))
                 self.table.setItem(i, j, item)
         self.select(next((i for i, row in enumerate(rows) if row[-1]), 0))
-
-    def flip_board(self):
-        self.board.flipped = not self.board.flipped
-        self.board.update()
 
     def select(self, index):
         if 0 <= index < self.table.rowCount():

@@ -17,7 +17,7 @@ from _thread import *
 from paths import ASSET_DIR
 from opening_graph import OpeningGraph
 from engine_lines import EngineLines
-from qboard import QBoard
+from qboard import QBoard, bind_move_keys, board_button
 from theme import apply_dark_theme
 from analysis_tab import AnalysisTab, parse_game, read_pgn_file
 
@@ -183,6 +183,28 @@ class QGame(TabGame):
         self.node = chess_game
         self.board = chess_game.board()
         self.last_move = None
+        self.history = []
+        navigation = QHBoxLayout()
+        self.layout.addLayout(navigation)
+        navigation.addStretch()
+        self.start_button = board_button("start", "Start")
+        self.previous_button = board_button("previous", "Previous move (←)")
+        self.next_button = board_button("next", "Next move (→)")
+        self.end_button = board_button("end", "End")
+        self.flip_button = board_button("flip", "Flip board")
+        self.flip_button.clicked.connect(self.boardWidget.flip)
+        for button, target in (
+            (self.start_button, lambda: 0),
+            (self.previous_button, lambda: len(self.board.move_stack) - 1),
+            (self.next_button, lambda: len(self.board.move_stack) + 1),
+            (self.end_button, lambda: len(self.history)),
+        ):
+            button.clicked.connect(lambda checked, index=target: self.seek(index()))
+            navigation.addWidget(button)
+        navigation.addWidget(self.flip_button)
+        navigation.addStretch()
+        bind_move_keys(self, self.previous_button.click, self.next_button.click)
+        self.update_navigation()
 
         self.timer = QTime()
         if choose_side:
@@ -198,6 +220,26 @@ class QGame(TabGame):
             self.layout.insertWidget(1, self.side_picker)
         else:
             self.start_side(chess_game.headers['Result'] != '0-1')
+
+    def update_navigation(self):
+        index = len(self.board.move_stack)
+        self.start_button.setEnabled(index > 0)
+        self.previous_button.setEnabled(index > 0)
+        self.next_button.setEnabled(index < len(self.history))
+        self.end_button.setEnabled(index < len(self.history))
+
+    def seek(self, index):
+        # Keep the recorded game node and scoring at the live position.
+        while len(self.board.move_stack) > index:
+            self.board.pop()
+        for move in self.history[len(self.board.move_stack):index]:
+            self.board.push(move)
+        self.can_move = self.board_type == 1 or (
+            index == len(self.history) and bool(self.node.variations)
+            and self.board.turn == self.player_color)
+        self.boardWidget.setBoard(self.board, self.boardWidget.flipped)
+        self.update_navigation()
+        self.parent.game_state_changed(self)
 
     def start_side(self, color):
         if hasattr(self, 'side_picker'):
@@ -281,6 +323,11 @@ class QGame(TabGame):
             self.boardWidget.animate_move(move)
         self.last_move = move
         self.board.push(move)
+        index = len(self.board.move_stack) - 1
+        if index == len(self.history) or self.history[index] != move:
+            self.history[index:] = [move]
+        self.update_navigation()
+        self.boardWidget.update()
         self.can_move = self.board.turn == self.player_color if self.board_type == 2 else True
 
         self.parent.game_state_changed(self)
@@ -573,6 +620,7 @@ class App(QMainWindow):
 
         self.moves_list = QLabel()
         self.moves_list.setObjectName("moves")
+        self.moves_list.setTextFormat(Qt.RichText)
         self.moves_list.hide()
         self.moves_list.setWordWrap(True)
         moves_check_layout.addWidget(self.moves_list)
@@ -648,9 +696,24 @@ class App(QMainWindow):
         self.show_game_moves(qgame)
 
     def show_game_moves(self, qgame):
-        msg = qgame.board.root().variation_san(qgame.board.move_stack)
-        self.moves_list.setText(msg)
-        self.moves_list.setVisible(bool(msg))
+        board = qgame.board.root()
+        current = len(qgame.board.move_stack)
+        moves = []
+        for ply, move in enumerate(qgame.history, start=1):
+            prefix = ""
+            if board.turn == chess.WHITE:
+                prefix = f"{board.fullmove_number}.&nbsp;"
+            elif ply == 1:
+                prefix = f"{board.fullmove_number}...&nbsp;"
+            san = board.san_and_push(move)
+            if ply == current:
+                san = f'<b style="background-color: #61decb; color: #10151e">&nbsp;{san}&nbsp;</b>'
+            token = prefix + san
+            if ply > current:
+                token = f'<span style="color: #8997ac">{token}</span>'
+            moves.append(token)
+        self.moves_list.setText(" ".join(moves))
+        self.moves_list.setVisible(bool(moves))
 
     def analyze(self):
         tab = self.tabs.currentWidget()
@@ -802,6 +865,7 @@ class App(QMainWindow):
 
     def open_shadow(self, game, caption):
         tab = QGame(self, game, caption, choose_side=True)
+        self.engine_lines.analyze.setChecked(False)
         self.show_game_tab(tab, "Shadow", caption)
         self.add_message('Shadowing game: ' + caption)
 
@@ -818,6 +882,7 @@ class App(QMainWindow):
         selected_game = chess.pgn.read_game(self.tactics_file)
         
         tab_caption = selected_item.text()[:7]+'...'
+        self.engine_lines.analyze.setChecked(False)
         self.tabs.addTab(QGame(self, selected_game, selected_item.text()), tab_caption)
         # open the latest tab
         self.tabs.setCurrentIndex(self.tabs.count()-1)
