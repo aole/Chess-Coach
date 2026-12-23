@@ -159,6 +159,7 @@ class BranchView(QScrollArea):
 
 class OpeningGraph(QWidget):
     practice = pyqtSignal(object, str)
+    position_changed = pyqtSignal(object)
 
     def __init__(self):
         super().__init__()
@@ -245,3 +246,4 @@ class OpeningGraph(QWidget):
         self.view.setWidget(canvas)
         self.flip_board(self.flip.isChecked())
         canvas.center_node()
+        self.position_changed.emit(self.board)

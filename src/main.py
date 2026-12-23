@@ -16,6 +16,7 @@ from threading import Thread
 from _thread import *
 from paths import ASSET_DIR
 from opening_graph import OpeningGraph
+from engine_lines import EngineLines
 from qboard import QBoard
 from theme import apply_dark_theme
 from analysis_tab import AnalysisTab, parse_game, read_pgn_file
@@ -576,7 +577,12 @@ class App(QMainWindow):
         self.moves_list.setWordWrap(True)
         moves_check_layout.addWidget(self.moves_list)
 
-        heading = QLabel("Position checklist")
+        self.engine_lines = EngineLines()
+        self.engine_lines.hide()
+        self.opening_graph.position_changed.connect(self.engine_lines.set_position)
+        moves_check_layout.addWidget(self.engine_lines, 2)
+
+        heading = self.check_heading = QLabel("Position checklist")
         heading.setProperty("heading", True)
         moves_check_layout.addWidget(heading)
         self.check_list = QListWidget()
@@ -600,6 +606,10 @@ class App(QMainWindow):
         tab = self.tabs.currentWidget()
         if hasattr(self, 'moves_check_widget'):
             reviewing = isinstance(tab, AnalysisTab)
+            openings = tab is self.opening_graph
+            self.check_heading.setVisible(not openings)
+            self.check_list.setVisible(not openings)
+            self.engine_lines.setVisible(openings)
             self.moves_check_widget.setVisible(not reviewing)
             self.log_heading.setVisible(not reviewing)
             self.msg_list.setVisible(not reviewing)
@@ -842,6 +852,7 @@ class App(QMainWindow):
             tab = self.tabs.widget(index)
             if isinstance(tab, AnalysisTab):
                 tab.shutdown()
+        self.engine_lines.shutdown()
         self.book.close()
         self.engine.quit()
 
