@@ -10,10 +10,11 @@ from urllib.request import Request, urlopen
 
 import chess.pgn
 from PyQt5.QtCore import QObject, QRunnable, Qt, QThreadPool, pyqtSignal
-from PyQt5.QtGui import QFontMetrics
+from PyQt5.QtGui import QColor, QFontMetrics
 from PyQt5.QtWidgets import (
     QAbstractItemView, QComboBox, QHeaderView, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 
@@ -136,6 +137,32 @@ class ArchiveRequest(QRunnable):
         self.signals.finished.emit([], error)
 
 
+class PlayerDelegate(QStyledItemDelegate):
+    """Keep the rating neutral and the result visible even on selected rows."""
+
+    def paint(self, painter, option, index):
+        color = index.data(Qt.UserRole)
+        if not color:
+            return super().paint(painter, option, index)
+
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        rating, space, name = opt.text.rpartition(" ")
+        opt.text = rating
+        style = opt.widget.style()
+        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        rect = style.subElementRect(QStyle.SE_ItemViewItemText, opt, opt.widget)
+        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, opt, opt.widget) + 1
+        rect.adjust(margin + opt.fontMetrics.horizontalAdvance(rating + space), 0, -margin, 0)
+        if rect.width() > 0:
+            painter.save()
+            painter.setFont(opt.font)
+            painter.setPen(color)
+            painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter,
+                             opt.fontMetrics.elidedText(name, Qt.ElideRight, rect.width()))
+            painter.restore()
+
+
 class ChessComTab(QWidget):
     open_requested = pyqtSignal(str, str, str)
 
@@ -178,6 +205,7 @@ class ChessComTab(QWidget):
             header.resizeSection(column, width + 28)
         for column in (1, 2):
             header.setSectionResizeMode(column, QHeaderView.Stretch)
+            self.table.setItemDelegateForColumn(column, PlayerDelegate(self.table))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -247,10 +275,13 @@ class ChessComTab(QWidget):
         self.rows = rows
         self.table.setRowCount(len(rows))
         for i, row in enumerate(rows):
+            winner = {"1-0": 1, "0-1": 2}.get(row[4])
             for j, value in enumerate(row[:-1]):
                 item = QTableWidgetItem(value)
                 if j in (0, 3, 4):
                     item.setTextAlignment(Qt.AlignCenter)
+                elif winner and value.rpartition(" ")[2].casefold() == self.player.casefold():
+                    item.setData(Qt.UserRole, QColor("#79edaa" if j == winner else "#ff9696"))
                 self.table.setItem(i, j, item)
         if rows:
             self.table.selectRow(0)
