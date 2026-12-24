@@ -569,6 +569,7 @@ class App(QMainWindow):
 
         self.opening_graph = OpeningGraph()
         self.opening_graph.practice.connect(self.practice_opening)
+        self.opening_graph.analyze.clicked.connect(self.analyze_opening)
 
         self.tactics_list = QListWidget()
         self.tactics_list.itemDoubleClicked.connect(self.on_tactics_list_dbl_click)
@@ -903,6 +904,17 @@ class App(QMainWindow):
         # open the latest tab
         self.tabs.setCurrentIndex(self.tabs.count()-1)
         self.add_message('Tactics: '+selected_item.text())
+
+    def analyze_opening(self):
+        opening = self.opening_graph
+        game = chess.pgn.Game.from_board(opening.board)
+        game.headers["Opening"] = opening.title.text()
+        tab = AnalysisTab(opening, self.is_book_move)
+        tab.board.flipped = opening.flip.isChecked()
+        tab.editor.setPlainText(str(game))
+        tab.start_review(game, start_at_end=True)
+        self.show_game_tab(tab, "Analyze", opening.title.text())
+        self.engine_lines.analyze.setChecked(True)
 
     def practice_opening(self, moves, name):
         game = chess.pgn.Game()

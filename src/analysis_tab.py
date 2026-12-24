@@ -119,7 +119,7 @@ class EvalGraph(QWidget):
         if not self.values:
             return
         points = QPolygonF([
-            QPointF(30 + i * width / (len(self.values)-1),
+            QPointF(30 + i * width / max(1, len(self.values) - 1),
                     mid - (mid-6) * max(-1, min(1, value.cp / 500)))
             for i, value in enumerate(self.values)
         ])
@@ -303,9 +303,13 @@ class AnalysisTab(QWidget):
             return
         self.start_review(game)
 
-    def start_review(self, game):
+    def start_review(self, game, *, start_at_end=False):
         self.reset_review()
         self.game = game
+        self.start_at_end = start_at_end
+        if start_at_end:
+            self.board.setBoard(game.end().board(), self.board.flipped)
+            self.board.update()
         self.total = sum(1 for _ in game.mainline_moves())
         self.editor.setReadOnly(True)
         self.browse.setEnabled(False)
@@ -391,7 +395,7 @@ class AnalysisTab(QWidget):
         self.moments = [row[-1] for row in rows]
         self.update_book_moves()
         self.can_move = True
-        self.select(next((i for i, row in enumerate(rows) if row[-1]), 0))
+        self.select(self.total if self.start_at_end else next((i for i, row in enumerate(rows) if row[-1]), 0))
 
     def update_book_moves(self):
         if not self.review_moves:
