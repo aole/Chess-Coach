@@ -16,6 +16,9 @@ from threading import Thread
 from _thread import *
 from paths import ASSET_DIR
 from opening_graph import OpeningGraph
+from repertoire import Library
+from repertoire_tab import Repertoires
+from training import Training
 from engine_lines import EngineLines
 from qboard import QBoard, bind_move_keys, board_button
 from theme import apply_dark_theme
@@ -592,6 +595,18 @@ class App(QMainWindow):
         self.tabs.addTab(self.chess_com, "Chess.com")
 
         self.tabs.addTab(self.opening_graph, "Openings")
+        self.library = Library(ASSET_DIR / 'repertoires.sqlite3')
+        self.repertoires = Repertoires(self.library, self.training_book)
+        self.training = Training(self.library, self.training_book)
+        self.tabs.addTab(self.repertoires, 'Repertoires')
+        self.tabs.addTab(self.training, 'Training')
+        self.opening_graph.save_repertoire.clicked.connect(
+            lambda: self.repertoires.add(self.opening_graph.board, self.opening_graph.flip.isChecked()))
+        self.repertoires.train.connect(self.open_training)
+        self.repertoires.notice.connect(lambda message: self.statusBar().showMessage(message, 4000))
+        self.repertoires.changed.connect(self.training.reload)
+        self.training.saved.connect(self.repertoires.reload)
+        self.training.analyze.connect(self.analyze_board)
         
         self.tabs.addTab(self.tactics_list, "Tactics")
         self.populate_tactics_list_from_pgn(ASSET_DIR / 'tactics.pgn')
@@ -634,6 +649,8 @@ class App(QMainWindow):
         self.engine_lines = EngineLines()
         self.engine_lines.hide()
         self.opening_graph.position_changed.connect(self.update_engine_position)
+        self.repertoires.graph.position_changed.connect(self.update_engine_position)
+        self.training.position_changed.connect(self.update_engine_position)
         self.engine_lines.add_move.connect(self.opening_graph.add_move)
         moves_check_layout.addWidget(self.engine_lines, 2)
 
@@ -660,7 +677,11 @@ class App(QMainWindow):
     def tab_changed(self, index):
         tab = self.tabs.currentWidget()
         if hasattr(self, 'moves_check_widget'):
-            reviewing = isinstance(tab, AnalysisTab)
+            reviewing = isinstance(tab, (AnalysisTab, Repertoires, Training))
+            if tab is self.training:
+                self.engine_lines.analyze.setChecked(False)
+            elif tab is self.repertoires and tab.rep:
+                tab.load(tuple(tab.graph.board.move_stack))
             show_engine = self.update_engine_position()
             self.check_heading.setVisible(not show_engine)
             self.check_list.setVisible(not show_engine)
@@ -686,6 +707,10 @@ class App(QMainWindow):
         tab = self.tabs.currentWidget()
         if tab is self.opening_graph:
             board = tab.board
+        elif tab is self.repertoires:
+            board = tab.graph.board
+        elif tab is self.training:
+            board = tab.view.board
         elif isinstance(tab, TabGame):
             board = tab.boardWidget.board
         elif isinstance(tab, AnalysisTab):
@@ -889,6 +914,13 @@ class App(QMainWindow):
     def show_game_tab(self, tab, mode, caption):
         if isinstance(tab, AnalysisTab):
             tab.position_changed.connect(self.update_engine_position)
+            def allow_save():
+                board = tab.board.board
+                tab.save_repertoire.setEnabled(bool(board.move_stack) and board.root() == chess.Board())
+            tab.position_changed.connect(allow_save)
+            allow_save()
+            tab.save_repertoire.clicked.connect(
+                lambda: self.repertoires.add(tab.board.board, tab.board.flipped))
         index = self.tabs.addTab(tab, mode)
         self.tabs.setTabToolTip(index, caption)
         self.tabs.setCurrentIndex(index)
@@ -907,13 +939,25 @@ class App(QMainWindow):
 
     def analyze_opening(self):
         opening = self.opening_graph
-        game = chess.pgn.Game.from_board(opening.board)
-        game.headers["Opening"] = opening.title.text()
-        tab = AnalysisTab(opening, self.is_book_move)
-        tab.board.flipped = opening.flip.isChecked()
+        self.analyze_board(opening.board, opening.flip.isChecked(), opening.title.text())
+
+    def training_book(self, board):
+        moves = set(self.opening_graph.continuations(board) or {})
+        moves.update(entry.move for entry in self.book.find_all(board))
+        return moves
+
+    def open_training(self, rep):
+        self.training.reload(rep)
+        self.tabs.setCurrentWidget(self.training)
+
+    def analyze_board(self, board, flipped, title='Training position'):
+        game = chess.pgn.Game.from_board(board)
+        game.headers["Opening"] = title
+        tab = AnalysisTab(self.opening_graph, self.is_book_move)
+        tab.board.flipped = flipped
         tab.editor.setPlainText(str(game))
         tab.start_review(game, start_at_end=True)
-        self.show_game_tab(tab, "Analyze", opening.title.text())
+        self.show_game_tab(tab, "Analyze", title)
         self.engine_lines.analyze.setChecked(True)
 
     def practice_opening(self, moves, name):
@@ -968,6 +1012,8 @@ class App(QMainWindow):
             if isinstance(tab, AnalysisTab):
                 tab.shutdown()
         self.engine_lines.shutdown()
+        self.training.timer.stop()
+        self.library.db.close()
         self.book.close()
         self.engine.quit()
 

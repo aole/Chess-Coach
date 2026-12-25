@@ -70,7 +70,7 @@ class MoveButton(QPushButton):
         font = painter.font()
         font.setBold(True)
         painter.setFont(font)
-        painter.setPen(QColor('#61decb'))
+        painter.setPen(QColor(getattr(self, 'label_color', '#61decb')))
         painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, self.label)
         rect.setLeft(rect.left() + painter.fontMetrics().horizontalAdvance(self.label) + 14)
         font.setBold(False)
@@ -246,6 +246,7 @@ class OpeningGraph(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
         controls = QHBoxLayout()
+        self.controls = controls
         layout.addLayout(controls)
         self.start = board_button('start', 'Start')
         self.back = board_button('previous', 'Back (←)')
@@ -258,6 +259,7 @@ class OpeningGraph(QWidget):
         self.flip.setToolTip('Switch between White’s and Black’s perspectives')
         self.flip.toggled.connect(self.flip_board)
         self.play = QPushButton('Practice line')
+        self.save_repertoire = QPushButton('+ Add to repertoire')
         self.analyze = QPushButton('Analyze')
         self.analyze.setToolTip('Open this position in a new Analyze tab with Stockfish on')
         self.remove = QPushButton('Remove line…')
@@ -270,6 +272,7 @@ class OpeningGraph(QWidget):
         controls.addStretch()
         controls.addWidget(self.remove)
         controls.addWidget(self.analyze)
+        controls.addWidget(self.save_repertoire)
         controls.addWidget(self.play)
         self.title = QLabel()
         self.title.setProperty('heading', True)
@@ -383,7 +386,7 @@ class OpeningGraph(QWidget):
         if move in self.path[-1].children:
             self.advance(move)
         elif self.editable:
-            prompt = f'{move_label(self.board, move)} is outside the opening book. Add it and play it?'
+            prompt = f'{move_label(self.board, move)} is outside {self.collection_name}. Add it and play it?'
             if QMessageBox.question(self, 'Add opening move', prompt, QMessageBox.Yes | QMessageBox.No,
                                     QMessageBox.No) == QMessageBox.Yes:
                 line = tuple(self.board.move_stack) + (move,)
@@ -397,6 +400,8 @@ class OpeningGraph(QWidget):
         self.path.append(self.path[-1].children[move])
         self.board.push(move)
         self.refresh()
+
+    collection_name = 'the opening book'
 
     def flip_board(self, flipped):
         preview = self.view.widget().current.preview
@@ -413,7 +418,7 @@ class OpeningGraph(QWidget):
         self.forward.setEnabled(bool(self.future))
         branch = self.path[-1]
         self.remove.setEnabled(self.editable and bool(self.board.move_stack))
-        for button in (self.start, self.back, self.play):
+        for button in (self.start, self.back, self.play, self.save_repertoire):
             button.setEnabled(bool(self.board.move_stack))
         self.title.setText(branch.name or ('Opening variation' if self.board.move_stack
                                            else f'Openings · {branch.lines:,}'))

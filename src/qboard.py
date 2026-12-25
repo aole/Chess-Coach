@@ -171,6 +171,8 @@ class QBoard(QWidget):
             for square in (move.from_square, move.to_square):
                 painter.fillRect(square_rect(square), QColor(255, 211, 45, 145))
 
+        if getattr(self, 'hint_square', None) is not None:
+            painter.fillRect(square_rect(self.hint_square), QColor(55, 235, 190, 165))
         pieces = board.piece_map()
         moving = [(pieces.pop(start), start, end) for start, end in slides]
         for s, p in pieces.items():

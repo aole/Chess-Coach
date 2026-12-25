@@ -22,6 +22,29 @@ Run `python src/main.py` from the project root with the dependencies in `require
 - **Board controls** — Ranks appear on the left and files along the bottom. Use the circular arrows to flip the board. Hover over a navigation icon to see its action. Use **←** and **→** to step through moves in games, training, reviews, and Openings. In games and training, **Start** and **End** jump to the first and latest positions. Playing a different move in a free game replaces the later moves. In training, return to **End** to resume play.
 - **Server** — Create or join a server to see the list of connected users.
 
+## Opening repertoires
+
+1. Explore a line in **Openings** or play a variation in **Analyze**. Choose **+ Add to repertoire** to save all moves up to the board position. Select an existing repertoire or create one with a name, side and optional description. Lines must start from the standard initial position.
+2. In **Repertoires**, drag to add moves or click a branch to explore it. **Remove line** removes the selected move and its continuations from this repertoire. On the opponent's turn, **Gaps** lists book moves with no prepared answer. Choose one and drag your reply.
+3. Select **Train** or open **Training**, choose a repertoire and press **Start training**. Any saved answer for the position counts, even if you reached it by a different move order. Use the navigation arrows to review the current exercise and **End** to resume.
+
+### Training modes
+
+| Mode | What you practice |
+| --- | --- |
+| Random lines | Start from the initial board. The computer chooses randomly at each opponent branch with a prepared reply. |
+| Random positions | Play one move from a randomly selected position. |
+| Weakest moves | Practice individual positions with extra weight on frequent misses. |
+| Spaced repetition | Practice new and due positions. A miss is due again in 10 minutes. Correct answers double the interval from 1 day up to 30 days. |
+| Complete repertoire | Work through shuffled lines. If you choose another saved answer, the trainer can resume beyond that choice to cover the remaining continuation. |
+| Survival | Play lines until the first miss, hint, reveal or skip. |
+
+**Random lines** and **Survival** offer three choices for opponent moves. **Repertoire only** uses saved responses. **Entire opening book** draws from Openings and the Polyglot book, falling back to prepared moves when the book runs out. **Mixed** gives outside book moves a 10% chance when available. At an unprepared position, analyze, skip or choose **Add response** and play the move to save. These gaps cost no points.
+
+Only the first attempt counts. **Hint** highlights a piece and **Reveal** lists the saved answers. Using either or skipping counts as a miss. **Retry** clears the hint and lets you try again without changing the score. **Statistics** shows accuracy and review dates by position. Branch labels show green at 85% or above, yellow at 60–84%, red below 60% and gray for new positions.
+
+Repertoires and progress live in `repertoires.sqlite3` in the project root, separate from the shared opening book. **Import PGN** merges games and side variations into the selected repertoire. **Export PGN** saves its move tree as a single game with variations. Back up the database with Chess Coach closed to keep training history too.
+
 ## Shadow mode
 
 ![Chess Coach in Shadow mode with White to move after 17...Nf4 in Caruana vs. Solomon, alongside the move history and position checklist](images/shadow.png)
