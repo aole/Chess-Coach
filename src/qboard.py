@@ -3,7 +3,7 @@ import traceback
 import chess
 
 from PyQt5.QtCore import Qt, QRectF, QVariantAnimation, QEasingCurve, QSize
-from PyQt5.QtWidgets import QWidget, QShortcut, QPushButton
+from PyQt5.QtWidgets import QWidget, QShortcut, QPushButton, QInputDialog
 from PyQt5.QtGui import QColor, QPixmap, QPainter, QKeySequence, QIcon
 
 from paths import ASSET_DIR
@@ -26,6 +26,23 @@ def bind_move_keys(tab, previous, next_move):
         shortcut = QShortcut(QKeySequence(key), tab)
         shortcut.setContext(Qt.WindowShortcut)
         shortcut.activated.connect(action)
+
+
+def legal_board_move(parent, board, uci_move):
+    move = chess.Move.from_uci(uci_move)
+    if board.piece_type_at(move.from_square) == chess.PAWN and chess.square_rank(move.to_square) in (0, 7):
+        move.promotion = chess.QUEEN
+        if move not in board.legal_moves:
+            return
+        choices = {chess.piece_name(piece).title(): piece for piece in
+                   (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)}
+        choice, ok = QInputDialog.getItem(parent, "Promotion", "Promote to", list(choices), 0, False)
+        if not ok:
+            return
+        move.promotion = choices[choice]
+    if move not in board.legal_moves:
+        return
+    return move
 
 
 class QBoard(QWidget):

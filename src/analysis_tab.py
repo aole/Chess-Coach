@@ -9,12 +9,12 @@ import chess.pgn
 from PyQt5.QtCore import QPointF, Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import (
-    QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+    QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from paths import ASSET_DIR
-from qboard import QBoard, bind_move_keys, board_button
+from qboard import QBoard, bind_move_keys, board_button, legal_board_move
 
 
 def read_pgn_file(path):
@@ -425,18 +425,8 @@ class AnalysisTab(QWidget):
         board = self.board.board
         if not self.can_move or board.is_game_over():
             return
-        move = chess.Move.from_uci(uci_move)
-        if board.piece_type_at(move.from_square) == chess.PAWN and chess.square_rank(move.to_square) in (0, 7):
-            move.promotion = chess.QUEEN
-            if move not in board.legal_moves:
-                return
-            choices = {chess.piece_name(piece).title(): piece for piece in
-                       (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)}
-            choice, ok = QInputDialog.getItem(self, "Promotion", "Promote to", list(choices), 0, False)
-            if not ok:
-                return
-            move.promotion = choices[choice]
-        if move not in board.legal_moves:
+        move = legal_board_move(self, board, uci_move)
+        if move is None:
             return
         if not self.exploring:
             self.variation_base = board.copy(stack=False)

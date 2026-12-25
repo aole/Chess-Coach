@@ -6,11 +6,11 @@ import chess
 from PyQt5.QtCore import QEvent, QIODevice, QSaveFile, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
-    QAbstractButton, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+    QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
     QMessageBox, QVBoxLayout, QWidget,
 )
 
-from qboard import QBoard, bind_move_keys, board_button
+from qboard import QBoard, bind_move_keys, board_button, legal_board_move
 from paths import ASSET_DIR
 
 
@@ -84,43 +84,79 @@ class MoveButton(QPushButton):
                          metrics.elidedText(self.name, Qt.ElideRight, max(0, rect.width())))
 
 
-class PositionThumbnail(QAbstractButton):
-    def __init__(self, board, parent):
+class PositionBoard(QWidget):
+    def __init__(self, board, graph, parent):
         super().__init__(parent)
-        self.preview = QBoard(None)
+        self.preview = QBoard(graph)
         self.preview.setParent(self)
-        self.preview.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.preview.setBoard(board)
-        self.setEnabled(bool(board.move_stack))
-        self.setAccessibleName('Current position. Go back one move' if self.isEnabled()
-                               else 'Starting position')
-        if self.isEnabled():
-            self.setCursor(Qt.PointingHandCursor)
-            self.setToolTip('Go back one move')
+        self.preview.addMoveListener(graph)
+        self.preview.setAccessibleName('Opening position')
 
     def resizeEvent(self, event):
         self.preview.setGeometry(self.rect().adjusted(3, 3, -3, -3))
 
     def paintEvent(self, event):
-        active = self.isEnabled() and (self.underMouse() or self.hasFocus())
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor('#61decb' if active else '#39465a'))
+        painter.fillRect(self.rect(), QColor('#39465a'))
+
+
+class BoardGrip(QWidget):
+    def __init__(self, canvas):
+        super().__init__(canvas)
+        self.setFixedSize(20, 20)
+        self.setCursor(Qt.SizeBDiagCursor)
+        self.setToolTip('Drag to resize the board')
+        self.origin = None
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor('#61decb' if self.underMouse() or self.origin is not None
+                                else '#afbdd1'))
+        painter.drawRoundedRect(self.rect(), 4, 4)
+        painter.setPen(QPen(QColor('#192231'), 2))
+        for offset in (4, 9):
+            painter.drawLine(offset, 5, 15, 16 - offset)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.origin = event.globalPos()
+            self.start_size = self.parentWidget().current.width()
+            self.update()
+
+    def mouseMoveEvent(self, event):
+        if self.origin is not None:
+            delta = event.globalPos() - self.origin
+            change = max((delta.x(), -delta.y()), key=abs)
+            self.parentWidget().resize_board(self.start_size + change)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.origin = None
+            self.update()
 
 
 class BranchCanvas(QWidget):
     """Keep the current move visible while the continuations scroll past."""
     chosen = pyqtSignal(object)
+    size_chosen = pyqtSignal(int)
 
-    def __init__(self, board, branch):
+    def __init__(self, graph, branch):
         super().__init__()
-        self.board = board.copy()
-        self.current = PositionThumbnail(self.board, self)
+        self.board = graph.board.copy()
+        self.board_size = graph.board_size
+        self.navigation = graph.navigation
+        self.current = PositionBoard(self.board, graph, self)
+        self.grip = BoardGrip(self)
         layout = QVBoxLayout(self)
         layout.setSpacing(8)
         layout.setAlignment(Qt.AlignVCenter)
         self.targets = []
         for move, child in sorted(branch.children.items(), key=lambda item: -item[1].lines):
-            button = MoveButton(board, move, child)
+            button = MoveButton(self.board, move, child)
+            button.setMouseTracking(True)
             button.installEventFilter(self)
             button.clicked.connect(lambda checked, m=move: self.chosen.emit(m))
             layout.addWidget(button)
@@ -131,22 +167,40 @@ class BranchCanvas(QWidget):
             self.targets.append(end)
 
     def eventFilter(self, button, event):
-        if isinstance(button, MoveButton) and event.type() in (QEvent.Enter, QEvent.Leave):
+        # A newly laid out row can briefly appear under a stationary pointer.
+        if isinstance(button, MoveButton) and event.type() in (QEvent.MouseMove, QEvent.Leave):
             position = self.board
-            if event.type() == QEvent.Enter:
+            if event.type() == QEvent.MouseMove:
+                if self.current.preview.board is not self.board:
+                    return False
                 position = self.board.copy(stack=False)
                 position.push(button.chess_move)
             self.current.preview.setBoard(position, self.current.preview.flipped)
-            self.current.preview.update()
         return super().eventFilter(button, event)
+
+    def fitted_size(self, requested):
+        viewport = self.parentWidget()
+        # Leave space for the connectors and continuation labels.
+        available_height = viewport.height() - self.navigation.height() - 8 - 16
+        return max(70, min(requested, viewport.width() - 300, available_height))
+
+    def resize_board(self, requested):
+        self.board_size = self.fitted_size(requested)
+        self.size_chosen.emit(self.board_size)
+        self.center_node()
 
     def center_node(self):
         viewport = self.parentWidget()
-        size = max(64, min(208, viewport.width() // 3, viewport.height() - 22) // 8 * 8) + 6
-        if self.current.width() != size:
+        self.navigation.adjustSize()
+        size = self.fitted_size(self.board_size)
+        width = max(size, self.navigation.width())
+        if self.current.minimumWidth() != size:
             self.current.setFixedSize(size, size)
-            self.layout().setContentsMargins(size + 84, 8, 8, 8)
-        self.current.move(8, (viewport.height() - self.current.height()) // 2 - self.y())
+        self.layout().setContentsMargins(width + 84, 8, 8, 8)
+        top = (viewport.height() - size - 8 - self.navigation.height()) // 2
+        self.current.move(8 + (width - size) // 2, top - self.y())
+        self.navigation.move(8 + (width - self.navigation.width()) // 2, top + size + 8)
+        self.grip.move(self.current.x() + size - 14, self.current.y() - 6)
         self.update()
 
     def paintEvent(self, event):
@@ -177,12 +231,14 @@ class BranchView(QScrollArea):
 
 
 class OpeningGraph(QWidget):
+    can_move = True
     book_changed = pyqtSignal()
     practice = pyqtSignal(object, str)
     position_changed = pyqtSignal()
 
-    def __init__(self):
+    def __init__(self, board_size=420):
         super().__init__()
+        self.board_size = board_size
         self.board = chess.Board()
         self.edits_file = ASSET_DIR / 'opening-edits.json'
         self.editable = False
@@ -211,10 +267,6 @@ class OpeningGraph(QWidget):
         self.start.clicked.connect(self.reset)
         self.back.clicked.connect(self.go_back)
         self.play.clicked.connect(self.practice_line)
-        controls.addWidget(self.start)
-        controls.addWidget(self.back)
-        controls.addWidget(self.forward)
-        controls.addWidget(self.flip)
         controls.addStretch()
         controls.addWidget(self.remove)
         controls.addWidget(self.analyze)
@@ -229,6 +281,13 @@ class OpeningGraph(QWidget):
         self.view.setFrameShape(QFrame.NoFrame)
         self.view.setWidgetResizable(True)
         layout.addWidget(self.view, 1)
+        # Keep the controls in the viewport when the branch canvas is replaced.
+        self.navigation = QWidget(self.view.viewport())
+        navigation = QHBoxLayout(self.navigation)
+        navigation.setContentsMargins(0, 0, 0, 0)
+        for button in (self.start, self.back, self.forward, self.flip):
+            navigation.addWidget(button)
+        self.navigation.hide()
         self.setEnabled(False)
         self.title.setText('Loading openings…')
 
@@ -317,6 +376,19 @@ class OpeningGraph(QWidget):
         self.path.pop()
         self.refresh()
 
+    def userMoved(self, uci_move):
+        move = legal_board_move(self, self.board, uci_move)
+        if move is None:
+            return
+        if move in self.path[-1].children:
+            self.advance(move)
+        elif self.editable:
+            prompt = f'{move_label(self.board, move)} is outside the opening book. Add it and play it?'
+            if QMessageBox.question(self, 'Add opening move', prompt, QMessageBox.Yes | QMessageBox.No,
+                                    QMessageBox.No) == QMessageBox.Yes:
+                line = tuple(self.board.move_stack) + (move,)
+                self.save_lines(self.lines | {line}, line)
+
     def advance(self, move):
         if self.future and self.future[-1] == move:
             self.future.pop()
@@ -334,6 +406,9 @@ class OpeningGraph(QWidget):
     def practice_line(self):
         self.practice.emit(tuple(self.board.move_stack), self.title.text())
 
+    def remember_board_size(self, size):
+        self.board_size = size
+
     def refresh(self):
         self.forward.setEnabled(bool(self.future))
         branch = self.path[-1]
@@ -343,14 +418,16 @@ class OpeningGraph(QWidget):
         self.title.setText(branch.name or ('Opening variation' if self.board.move_stack
                                            else f'Openings · {branch.lines:,}'))
         self.line.setText(self.board.root().variation_san(self.board.move_stack)
-                          or 'Hover to preview a move. Click to explore its replies.')
+                          or 'Drag a piece to play, or hover over a move to preview it and click to play.')
         old = self.view.takeWidget()
         if old:
             old.deleteLater()
-        canvas = BranchCanvas(self.board, branch)
+        canvas = BranchCanvas(self, branch)
+        canvas.size_chosen.connect(self.remember_board_size)
         canvas.chosen.connect(self.advance)
-        canvas.current.clicked.connect(self.go_back)
         self.view.setWidget(canvas)
+        self.navigation.show()
+        self.navigation.raise_()
         self.flip_board(self.flip.isChecked())
         canvas.center_node()
         self.position_changed.emit()

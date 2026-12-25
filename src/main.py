@@ -567,7 +567,7 @@ class App(QMainWindow):
         games_layout.addWidget(self.games_list)
         self.games_list.itemDoubleClicked.connect(self.on_list_dbl_click)
 
-        self.opening_graph = OpeningGraph()
+        self.opening_graph = OpeningGraph(self.settings.value('openings/boardSize', 420, type=int))
         self.opening_graph.practice.connect(self.practice_opening)
         self.opening_graph.analyze.clicked.connect(self.analyze_opening)
 
@@ -961,6 +961,7 @@ class App(QMainWindow):
 
     def closeEvent(self, e):
         self.settings.setValue('window/geometry', self.saveGeometry())
+        self.settings.setValue('openings/boardSize', self.opening_graph.board_size)
         print('... quitting!')
         for index in range(self.tabs.count()):
             tab = self.tabs.widget(index)
