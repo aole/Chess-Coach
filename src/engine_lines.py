@@ -90,6 +90,7 @@ class EngineLines(QWidget):
         self.board = chess.Board()
         self.children = None
         self.latest = []
+        self.latest_board = None
         self.generation = 0
         self.worker = OpeningEngine(self)
         self.worker.updated.connect(self.display)
@@ -123,7 +124,7 @@ class EngineLines(QWidget):
     def set_position(self, board, children):
         self.children = children
         if self.latest and self.board == board and self.board.move_stack == board.move_stack:
-            self.display(self.generation, self.latest)
+            self.render_lines()
             return
         self.board = board.copy()
         self.refresh()
@@ -143,16 +144,19 @@ class EngineLines(QWidget):
 
     def stop(self):
         self.generation += 1
-        self.latest = []
-        self.results.clear()
         if self.worker.isRunning():
             self.worker.requests.put((self.generation, None, 0))
+        if self.latest:
+            self.render_lines()
+        else:
+            self.results.clear()
 
     def refresh(self):
         if not self.isVisible() or not self.analyze.isChecked():
             self.stop()
             return
         if self.board.is_game_over():
+            self.latest = []
             self.stop()
             self.results.setPlainText(f'Game over · {self.board.result()}')
             return
@@ -166,16 +170,21 @@ class EngineLines(QWidget):
     def display(self, generation, lines):
         if generation == self.generation and not QApplication.mouseButtons() & Qt.LeftButton:
             self.latest = lines
-            html = []
-            for move, san, value, depth, moves in lines:
-                action = ('' if self.children is None else 'In openings' if move in self.children else
-                          f'<a style="color:#61decb" href="{generation}/{move.uci()}">+ Add {san}</a>')
-                html.append(f'<p><b style="color:#61decb">{value}</b>'
-                            f' &nbsp; Depth {depth} &nbsp; {action}<br>{moves}</p>')
-            scroll = self.results.verticalScrollBar()
-            position = scroll.value()
-            self.results.setHtml(''.join(html))
-            scroll.setValue(position)
+            self.latest_board = self.board
+            self.render_lines()
+
+    def render_lines(self):
+        current = self.latest_board == self.board and self.latest_board.move_stack == self.board.move_stack
+        html = [] if current else ['<p><b>Last analysis · Previous position</b></p>']
+        for move, san, value, depth, moves in self.latest:
+            action = ('' if not current or self.children is None else 'In openings' if move in self.children else
+                      f'<a style="color:#61decb" href="{self.generation}/{move.uci()}">+ Add {san}</a>')
+            html.append(f'<p><b style="color:#61decb">{value}</b>'
+                        f' &nbsp; Depth {depth} &nbsp; {action}<br>{moves}</p>')
+        scroll = self.results.verticalScrollBar()
+        position = scroll.value()
+        self.results.setHtml(''.join(html))
+        scroll.setValue(position)
 
     def show_error(self, generation, message):
         if generation == self.generation:
