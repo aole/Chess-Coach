@@ -833,7 +833,14 @@ class App(QMainWindow):
         self.game_search.setPlaceholderText("Search player, opening, white win, black win or tie")
         self.game_search.setClearButtonEnabled(True)
         self.game_search.textChanged.connect(self.filter_games)
-        games_layout.addWidget(self.game_search)
+        search_row = QHBoxLayout()
+        search_row.addWidget(self.game_search, 1)
+        self.random_shadow = QPushButton("Random Shadow")
+        self.random_shadow.setToolTip("Shadow a random game from the current search results")
+        self.random_shadow.setEnabled(False)
+        self.random_shadow.clicked.connect(self.shadow_random_game)
+        search_row.addWidget(self.random_shadow)
+        games_layout.addLayout(search_row)
         self.games_list = QListWidget()
         self.games_list.setUniformItemSizes(True)
         games_layout.addWidget(self.games_list)
@@ -867,6 +874,20 @@ class App(QMainWindow):
         for row in range(self.games_list.count()):
             item = self.games_list.item(row)
             item.setHidden(not item.matches(results, terms))
+        self.update_random_shadow()
+
+    def visible_game_rows(self):
+        return (row for row in range(self.games_list.count()) if not self.games_list.isRowHidden(row))
+
+    def update_random_shadow(self):
+        ready = not self.collection_timer.isActive() and next(self.visible_game_rows(), None) is not None
+        self.random_shadow.setEnabled(ready)
+
+    def shadow_random_game(self):
+        rows = list(self.visible_game_rows())
+        if rows:
+            self.games_list.setCurrentRow(random.choice(rows))
+            self.on_list_dbl_click(self.games_list.currentItem())
 
     def populate_game_list_from_pgn(self, file_name):
         try:
@@ -882,6 +903,7 @@ class App(QMainWindow):
         self.games_list.clear()
         self.game_search.clear()
         self.collection_timer.start(1)
+        self.random_shadow.setEnabled(False)
         self.load_game_batch()
 
     def load_game_batch(self):
@@ -893,6 +915,7 @@ class App(QMainWindow):
             preview = chess.pgn.read_game(self.pgn_file, Visitor=GamePreview)
             if preview is None:
                 self.collection_timer.stop()
+                self.update_random_shadow()
                 break
             
             header, moves = preview
