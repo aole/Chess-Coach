@@ -2,3 +2,4 @@
 __pycache__/
 /opening-edits.json
 /repertoires.sqlite3*
+/chess-com-cache.sqlite3*

@@ -173,7 +173,7 @@ class BranchCanvas(QWidget):
             if event.type() == QEvent.MouseMove:
                 if self.current.preview.board is not self.board:
                     return False
-                position = self.board.copy(stack=False)
+                position = self.board.copy()
                 position.push(button.chess_move)
             self.current.preview.setBoard(position, self.current.preview.flipped)
         return super().eventFilter(button, event)

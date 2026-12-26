@@ -10,6 +10,32 @@ from paths import ASSET_DIR
 
 # Sprite columns are king, queen, bishop, knight, rook, pawn.
 PIECE_IMAGE_INDEX = [0, 5, 3, 2, 4, 1, 0]
+STARTING_COUNTS = {chess.QUEEN: 1, chess.ROOK: 2, chess.BISHOP: 2,
+                   chess.KNIGHT: 2, chess.PAWN: 8}
+PIECE_VALUES = {chess.QUEEN: 9, chess.ROOK: 5, chess.BISHOP: 3,
+                chess.KNIGHT: 3, chess.PAWN: 1}
+
+
+def material_balance(board):
+    """Positive for White, negative for Black, including promoted pieces."""
+    return sum(value * (chess.popcount(board.pieces_mask(kind, chess.WHITE))
+                        - chess.popcount(board.pieces_mask(kind, chess.BLACK)))
+               for kind, value in PIECE_VALUES.items())
+
+
+def captured_counts(board):
+    # Infer missing material for positions loaded from FEN as well as full games.
+    counts = {color: STARTING_COUNTS.copy() for color in chess.COLORS}
+    mover = not board.turn
+    for move in reversed(board.move_stack):
+        if move.promotion:
+            counts[mover][chess.PAWN] -= 1
+            counts[mover][move.promotion] += 1
+        mover = not mover
+    for color, pieces in counts.items():
+        for kind in pieces:
+            pieces[kind] = max(0, pieces[kind] - chess.popcount(board.pieces_mask(kind, color)))
+    return counts
 
 
 def board_button(icon, label):
@@ -90,7 +116,7 @@ class QBoard(QWidget):
 
     def animate_move(self, move):
         # Keep the pre-move pieces until landing, including any captured piece.
-        self.pending_moves.append((self.board.copy(stack=False), move))
+        self.pending_moves.append((self.board.copy(), move))
         if len(self.pending_moves) == 1:
             self.animation.start()
 
@@ -134,6 +160,8 @@ class QBoard(QWidget):
         painter.drawPixmap(0, 0, board_size, board_size, self.board_map)
         if self.board:
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            visible = self.pending_moves[0][0] if self.pending_moves else self.board
+            self.paint_captures(painter, visible, border, board_size)
             self.paint_pieces(painter, self.board, self.flipped, piece_size)
             
         if self.text:
@@ -144,18 +172,63 @@ class QBoard(QWidget):
             
         painter.end()
         
+    def draw_piece(self, painter, piece, rect):
+        column = PIECE_IMAGE_INDEX[piece.piece_type]
+        row = 0 if piece.color == chess.WHITE else 1
+        source = QRectF(column * self.sprite_width, row * self.sprite_height,
+                        self.sprite_width, self.sprite_height)
+        painter.drawPixmap(rect, self.piece_sheet, source)
+
+    def paint_captures(self, painter, board, border, size):
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        counts = captured_counts(board)
+        balance = material_balance(board)
+        step = min(2 * border, size / (len(STARTING_COUNTS) + 1))
+        icon = min(border, step / 2)
+        digit = icon * 0.7
+        for color, pieces in counts.items():
+            painter.setPen(QColor("#172132" if color == chess.BLACK else "#e6edf6"))
+            offset = 0
+            for kind, count in pieces.items():
+                if not count:
+                    continue
+                if color == chess.BLACK:
+                    rect = QRectF(offset, -border, icon, icon)
+                    label = QRectF(offset + icon, -border, digit, border)
+                    painter.save()
+                    painter.setPen(Qt.NoPen)
+                    painter.setBrush(QColor("#bdcbdc"))
+                    painter.drawRoundedRect(rect.united(label).adjusted(0, 1, 0, -1), 3, 3)
+                    painter.restore()
+                else:
+                    bottom = size - offset
+                    rect = QRectF(size, bottom - digit - icon, icon, icon)
+                    label = QRectF(size, bottom - digit, border, digit)
+                self.draw_piece(painter, chess.Piece(kind, color), rect)
+                painter.drawText(label, Qt.AlignCenter | Qt.TextDontClip, str(count))
+                offset += step
+            # The captured pieces belong to the opponent of the leading side.
+            if (balance > 0 and color == chess.BLACK) or (balance < 0 and color == chess.WHITE):
+                score = f"+{abs(balance)}"
+                painter.setPen(QColor("#79edaa"))
+                if color == chess.BLACK:
+                    area = QRectF(offset, -border, step, border)
+                else:
+                    area = QRectF(size, size - offset - border, border, border)
+                    width = painter.fontMetrics().horizontalAdvance(score)
+                    if width > border - 1:
+                        font = painter.font()
+                        font.setStretch(max(1, int(100 * (border - 1) / width)))
+                        painter.setFont(font)
+                painter.drawText(area, Qt.AlignCenter | Qt.TextDontClip, score)
+        painter.restore()
+
     def paint_pieces(self, painter, board, flip, piece_size):
         def square_rect(square):
             file, rank = chess.square_file(square), chess.square_rank(square)
             x, y = (7 - file, rank) if flip else (file, 7 - rank)
             return QRectF(x * piece_size, y * piece_size, piece_size, piece_size)
-
-        def draw_piece(p, rect):
-            column = PIECE_IMAGE_INDEX[p.piece_type]
-            row = 0 if p.color == chess.WHITE else 1
-            source = QRectF(column * self.sprite_width, row * self.sprite_height,
-                            self.sprite_width, self.sprite_height)
-            painter.drawPixmap(rect, self.piece_sheet, source)
 
         move = board.peek() if board.move_stack else None
         slides = []
@@ -179,13 +252,13 @@ class QBoard(QWidget):
             rect = square_rect(s)
             if s == self.from_square and self.mouseMovePos:
                 rect.translate(self.mouseMovePos - self.drag_start)
-            draw_piece(p, rect)
+            self.draw_piece(painter, p, rect)
 
         for p, start, end in moving:
             rect = square_rect(start)
             delta = square_rect(end).topLeft() - rect.topLeft()
             rect.translate(delta * self.animation.currentValue())
-            draw_piece(p, rect)
+            self.draw_piece(painter, p, rect)
         
     def _square_at(self, pos):
         x, y, border, size = self._board_geometry()

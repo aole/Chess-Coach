@@ -3,10 +3,14 @@
 import io
 import json
 import re
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+from paths import ASSET_DIR
 
 import chess.pgn
 from PyQt5.QtCore import QObject, QRunnable, Qt, QThreadPool, pyqtSignal
@@ -57,22 +61,79 @@ def extra_games(text, known_links):
         )
 
 
-def fetch_archive(username, month, latest=False):
-    path = month or "archives"
-    request = Request(
-        f"https://api.chess.com/pub/player/{username.lower()}/games/{path}",
-        headers={"User-Agent": "Chess-Coach/1.0 (desktop PGN viewer)", "Cache-Control": "no-cache"},
-    )
-    with urlopen(request, timeout=15) as response:
-        data = json.load(response)
+CACHE_PATH = ASSET_DIR / "chess-com-cache.sqlite3"
 
-    if not month:
-        months = {
-            url[-7:] for url in data["archives"]
-            if re.search(r"/\d{4}/(0[1-9]|1[012])$", url)
-        }
-        return sorted(months, reverse=True)
 
+class ArchiveCache:
+    """Keep independent snapshots and HTTP validators for each public feed."""
+
+    def __init__(self):
+        self.offline = False
+
+    def read(self, url, parse, month="", optional=False):
+        cached = None
+        try:
+            with closing(sqlite3.connect(CACHE_PATH)) as db:
+                db.execute("""CREATE TABLE IF NOT EXISTS feeds (
+                    url TEXT PRIMARY KEY, etag TEXT, modified TEXT, checked TEXT, body BLOB
+                )""")
+                cached = db.execute(
+                    "SELECT etag, modified, checked, body FROM feeds WHERE url=?", (url,)
+                ).fetchone()
+        except sqlite3.Error:
+            pass  # A read-only installation can still browse online.
+
+        headers = {"User-Agent": "Chess-Coach/1.0 (desktop PGN viewer)", "Cache-Control": "no-cache"}
+        if cached:
+            etag, modified, checked, body = cached
+            # A snapshot taken during the month needs a final check after rollover.
+            if self.offline or (month and checked > month):
+                return parse(body)
+            if etag:
+                headers["If-None-Match"] = etag
+            elif modified:
+                headers["If-Modified-Since"] = modified
+        elif optional:
+            return []
+
+        now = datetime.now(timezone.utc).strftime("%Y/%m")
+        try:
+            with urlopen(Request(url, headers=headers), timeout=15) as response:
+                body = response.read()
+                etag = response.headers.get("ETag")
+                modified = response.headers.get("Last-Modified")
+        except HTTPError as exc:
+            exc.close()
+            if exc.code != 304 or not cached:
+                raise
+            if checked == now:
+                return parse(body)
+        except (OSError, HTTPException):
+            if not cached:
+                raise
+            self.offline = True
+            return parse(cached[3])
+
+        result = parse(body)
+        try:
+            with closing(sqlite3.connect(CACHE_PATH)) as db, db:
+                db.execute("INSERT OR REPLACE INTO feeds VALUES (?, ?, ?, ?, ?)",
+                           (url, etag, modified, now, body))
+        except sqlite3.Error:
+            pass
+        return result
+
+
+def archive_months(body):
+    months = {
+        url[-7:] for url in json.loads(body)["archives"]
+        if re.search(r"/\d{4}/(0[1-9]|1[012])$", url)
+    }
+    return sorted(months, reverse=True)
+
+
+def archive_rows(body):
+    data = json.loads(body)
     rows = []
     known_links = set()
     for game in data["games"]:
@@ -94,15 +155,26 @@ def fetch_archive(username, month, latest=False):
             game["time_class"].title(), result, game["pgn"],
         ))
 
-    # The PGN export and JSON archive are cached independently by Chess.com.
-    if latest:
-        export = Request(request.full_url + "/pgn", headers=request.headers)
-        try:
-            with urlopen(export, timeout=15) as response:
-                text = response.read().decode("utf-8-sig")
-            rows.extend(extra_games(text, known_links))
-        except (OSError, HTTPException, ValueError):
-            pass  # Keep the regular archive available if the export is offline.
+    return rows, known_links
+
+
+def fetch_archive(username, month, latest=False, cache=None):
+    cache = cache or ArchiveCache()
+    url = f"https://api.chess.com/pub/player/{username.lower()}/games/"
+    if not month:
+        return cache.read(url + "archives", archive_months)
+
+    url += month
+    rows, known_links = cache.read(url, archive_rows, month)
+
+    # Retain a previously downloaded export even when this is no longer the latest month.
+    def parse_export(body):
+        return list(extra_games(body.decode("utf-8-sig"), known_links))
+
+    try:
+        rows.extend(cache.read(url + "/pgn", parse_export, month, optional=not latest or cache.offline))
+    except (OSError, HTTPException, ValueError):
+        pass  # Keep the regular archive available if the export is offline.
     rows.sort(key=lambda row: row[0], reverse=True)
     return [(row[0].strftime("%b %d %H:%M"), *row[1:]) for row in rows]
 
@@ -112,16 +184,17 @@ class ArchiveSignals(QObject):
 
 
 class ArchiveRequest(QRunnable):
-    def __init__(self, username, month, latest):
+    def __init__(self, username, month, latest, cache):
         super().__init__()
         self.username = username
         self.month = month
         self.latest = latest
+        self.cache = cache
         self.signals = ArchiveSignals()
 
     def run(self):
         try:
-            rows = fetch_archive(self.username, self.month, self.latest)
+            rows = fetch_archive(self.username, self.month, self.latest, self.cache)
         except HTTPError as exc:
             error = {
                 404: "Month unavailable." if self.month else "Chess.com username not found.",
@@ -244,6 +317,7 @@ class ChessComTab(QWidget):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", self.player):
             self.status.setText("Enter a valid Chess.com username.")
             return
+        self.cache = ArchiveCache()
         self.request("")
 
     def load_month(self):
@@ -255,7 +329,7 @@ class ChessComTab(QWidget):
         self.fetch.setEnabled(False)
         self.month.setEnabled(False)
         self.status.setText(f"Loading {self.player} {month}…")
-        worker = ArchiveRequest(self.player, month, self.month.currentIndex() == 0)
+        worker = ArchiveRequest(self.player, month, self.month.currentIndex() == 0, self.cache)
         worker.signals.finished.connect(self.show_games if month else self.show_months)
         QThreadPool.globalInstance().start(worker)
 
@@ -289,3 +363,5 @@ class ChessComTab(QWidget):
             self.status.setText(f"{self.player} · {len(rows)} standard games")
         else:
             self.status.setText(error or f"No standard games for {self.player} this month.")
+        if not error and self.cache.offline:
+            self.status.setText(self.status.text() + " · Offline, showing saved games")

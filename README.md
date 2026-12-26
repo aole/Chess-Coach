@@ -4,7 +4,7 @@ Run `python src/main.py` from the project root with the dependencies in `require
 
 ## Features
 
-- **Chess.com** — Enter a public username and press **Enter** or **Fetch games**. The app remembers the last successful username and checks both the monthly archive and PGN download for the latest month. Completed standard games appear newest first, with each player’s rating before their name. Choose another month to browse older games. Double-click a game to analyze it or select **Shadow** to play along.
+- **Chess.com** — Enter a public username and press **Enter** or **Fetch games**. The app remembers the last successful username and saves each month you open in `chess-com-cache.sqlite3`. Repeat searches check for new months and changes to the current month’s JSON and PGN feeds. Unchanged feeds reuse saved data. Once checked after month-end, older months load locally. Completed standard games appear newest first, with each player’s rating before their name. Choose another month to browse older games. Double-click a game to analyze it or select **Shadow** to play along.
 - **New game** — Choose **File → New** to play both sides on a fresh board.
 - **Games** — Search by player, opening, ECO code, or result (`white win`, `black win`, `tie`). Combine terms such as `Carlsen white win`. Search tolerates minor spelling mistakes. Hover over a game to see its opening and double-click to open a Shadow tab. Use **File → Load Games Collection** to replace the list with your own PGN collection.
 - **Shadow** — Choose **Tools → Shadow → Open from Clipboard** or **Open from File** for a single PGN game. In each Shadow tab, choose **Play as White** or **Play as Black** before the first move. The app plays the other side.
