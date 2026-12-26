@@ -842,6 +842,7 @@ class App(QMainWindow):
         search_row.addWidget(self.random_shadow)
         games_layout.addLayout(search_row)
         self.games_list = QListWidget()
+        self.matching_rows = []
         self.games_list.setUniformItemSizes(True)
         games_layout.addWidget(self.games_list)
         self.games_list.itemDoubleClicked.connect(self.on_list_dbl_click)
@@ -871,22 +872,27 @@ class App(QMainWindow):
 
     def filter_games(self):
         results, terms = game_query(self.game_search.text())
+        self.matching_rows.clear()
         for row in range(self.games_list.count()):
             item = self.games_list.item(row)
-            item.setHidden(not item.matches(results, terms))
-        self.update_random_shadow()
+            matches = item.matches(results, terms)
+            item.setHidden(not matches)
+            if matches:
+                self.matching_rows.append(row)
+        self.update_game_count()
 
-    def visible_game_rows(self):
-        return (row for row in range(self.games_list.count()) if not self.games_list.isRowHidden(row))
-
-    def update_random_shadow(self):
-        ready = not self.collection_timer.isActive() and next(self.visible_game_rows(), None) is not None
-        self.random_shadow.setEnabled(ready)
+    def update_game_count(self):
+        total = self.games_list.count()
+        loading = self.collection_timer.isActive()
+        label = f"{total:,} {'game' if total == 1 else 'games'}"
+        if self.game_search.text().strip():
+            label = f"{len(self.matching_rows):,} of {label}"
+        self.game_count.setText(label + ("…" if loading else ""))
+        self.random_shadow.setEnabled(not loading and bool(self.matching_rows))
 
     def shadow_random_game(self):
-        rows = list(self.visible_game_rows())
-        if rows:
-            self.games_list.setCurrentRow(random.choice(rows))
+        if self.matching_rows:
+            self.games_list.setCurrentRow(random.choice(self.matching_rows))
             self.on_list_dbl_click(self.games_list.currentItem())
 
     def populate_game_list_from_pgn(self, file_name):
@@ -901,6 +907,7 @@ class App(QMainWindow):
         saved = file_name.name if file_name.parent == self.collection.directory else str(file_name)
         self.settings.setValue("games/collection", saved)
         self.games_list.clear()
+        self.matching_rows.clear()
         self.game_search.clear()
         self.collection_timer.start(1)
         self.random_shadow.setEnabled(False)
@@ -915,18 +922,17 @@ class App(QMainWindow):
             preview = chess.pgn.read_game(self.pgn_file, Visitor=GamePreview)
             if preview is None:
                 self.collection_timer.stop()
-                self.update_random_shadow()
                 break
             
             header, moves = preview
             game = GameListItem(offset, header, self.games_list.count() + 1, moves)
             game.index_opening(self.opening_names)
             self.games_list.addItem(game)
-            if not game.matches(*query):
+            if game.matches(*query):
+                self.matching_rows.append(self.games_list.count() - 1)
+            else:
                 game.setHidden(True)
-        suffix = "…" if self.collection_timer.isActive() else ""
-        count = self.games_list.count()
-        self.game_count.setText(f"{count:,} {'game' if count == 1 else 'games'}{suffix}")
+        self.update_game_count()
 
     def populate_tactics_list_from_pgn(self, file_name):
         self.tactics_file = open(file_name)

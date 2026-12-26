@@ -52,6 +52,23 @@ class CollectionTests(unittest.TestCase):
         other.unlink()
         self.assertEqual(GamesWindow(self.root).collection_path, self.folder / "games.pgn")
 
+    def test_match_count_during_loading_and_after_filter_changes(self):
+        window = GamesWindow(self.root)
+        other = self.folder / "more.pgn"
+        other.write_text(self.game * 2 + self.game.replace("Alice", "Carol"))
+        with patch("main.monotonic", side_effect=[0, 0, 1]):
+            window.populate_game_list_from_pgn(other)
+        window.game_search.setText("Alice")
+        self.assertEqual(window.game_count.text(), "1 of 1 game…")
+        window.load_game_batch()
+        self.assertEqual(window.game_count.text(), "2 of 3 games")
+        window.game_search.setText("black win")
+        self.assertEqual(window.game_count.text(), "0 of 3 games")
+        window.game_search.setText("Bob")
+        self.assertEqual(window.game_count.text(), "3 of 3 games")
+        window.game_search.clear()
+        self.assertEqual(window.game_count.text(), "3 games")
+
     def test_random_shadow_uses_only_visible_games(self):
         second = self.game.replace("Alice", "Carol").replace("1-0", "0-1")
         (self.folder / "games.pgn").write_text(self.game + second)
