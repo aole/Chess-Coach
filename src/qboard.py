@@ -2,9 +2,9 @@ import traceback
 
 import chess
 
-from PyQt5.QtCore import Qt, QRectF, QVariantAnimation, QEasingCurve, QSize
+from PyQt5.QtCore import Qt, QRectF, QVariantAnimation, QEasingCurve, QSize, QEvent
 from PyQt5.QtWidgets import QWidget, QShortcut, QPushButton, QInputDialog
-from PyQt5.QtGui import QColor, QPixmap, QPainter, QKeySequence, QIcon
+from PyQt5.QtGui import QColor, QPixmap, QPainter, QKeySequence, QIcon, QLinearGradient, QPen
 
 from paths import ASSET_DIR
 
@@ -69,6 +69,56 @@ def legal_board_move(parent, board, uci_move):
     if move not in board.legal_moves:
         return
     return move
+
+
+class SideButton(QPushButton):
+    def __init__(self, board, color):
+        super().__init__(board)
+        self.knight = chess.Piece(chess.KNIGHT, color)
+        self.setText("White" if color else "Black")
+        self.setAccessibleName("Play as " + self.text())
+        self.setCursor(Qt.PointingHandCursor)
+        board.installEventFilter(self)
+        self.position_on_board(board)
+
+    def eventFilter(self, board, event):
+        if event.type() == QEvent.Resize:
+            self.position_on_board(board)
+        return super().eventFilter(board, event)
+
+    def position_on_board(self, board):
+        size = min(160, round(board._board_geometry()[3] / 4))
+        x = board.width() // 2 - (size if self.knight.color else 0)
+        self.setGeometry(x, (board.height() - size) // 2, size, size)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.scale(self.width() / 120, self.height() / 120)
+        white = self.knight.color
+        active = self.underMouse() or self.hasFocus()
+        card = QRectF(5, 4, 110, 110)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(40, 19, 7, 75))
+        p.drawRoundedRect(card.translated(0, 4), 15, 15)
+        p.translate(0, 3 if self.isDown() else -1 if active else 0)
+        fill = QLinearGradient(0, 0, 0, 114)
+        fill.setColorAt(0, QColor("#ffffff" if white else "#344359"))
+        fill.setColorAt(1, QColor("#fff1db" if white else "#131b28"))
+        p.setBrush(fill)
+        edge = "#ffffff" if white else "#53647b"
+        p.setPen(QPen(QColor("#22cbb3" if active else edge), 3 if active else 1.5))
+        p.drawRoundedRect(card, 15, 15)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#344359" if white else "#ffeed5"))
+        p.drawEllipse(QRectF(31, 16, 58, 58))
+        self.parentWidget().draw_piece(p, self.knight, QRectF(36, 21, 48, 48))
+        font = self.font()
+        font.setPixelSize(18)
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor("#192434" if white else "#fff8eb"))
+        p.drawText(QRectF(5, 77, 110, 28), Qt.AlignCenter, self.text())
 
 
 class QBoard(QWidget):

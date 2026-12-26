@@ -20,7 +20,7 @@ from repertoire import Library
 from repertoire_tab import Repertoires
 from training import Training
 from engine_lines import EngineLines
-from qboard import QBoard, bind_move_keys, board_button
+from qboard import QBoard, SideButton, bind_move_keys, board_button
 from theme import apply_dark_theme
 from analysis_tab import AnalysisTab, parse_game, read_pgn_file
 from chess_com import ChessComTab
@@ -211,17 +211,14 @@ class QGame(TabGame):
         self.update_navigation()
 
         self.timer = QTime()
+        self.side_buttons = []
         if choose_side:
             self.can_move = False
             self.boardWidget.setBoard(self.board)
-            self.side_picker = QWidget()
-            row = QHBoxLayout(self.side_picker)
-            row.setContentsMargins(0, 0, 0, 0)
-            for color, label in ((chess.WHITE, "Play as White"), (chess.BLACK, "Play as Black")):
-                button = QPushButton(label)
+            for color in chess.COLORS:
+                button = SideButton(self.boardWidget, color)
                 button.clicked.connect(lambda checked, side=color: self.start_side(side))
-                row.addWidget(button)
-            self.layout.insertWidget(1, self.side_picker)
+                self.side_buttons.append(button)
         else:
             self.start_side(chess_game.headers['Result'] != '0-1')
 
@@ -246,8 +243,10 @@ class QGame(TabGame):
         self.parent.game_state_changed(self)
 
     def start_side(self, color):
-        if hasattr(self, 'side_picker'):
-            self.side_picker.hide()
+        for button in self.side_buttons:
+            button.hide()
+            button.deleteLater()
+        self.side_buttons.clear()
         self.player_color = color
         self.boardWidget.setBoard(self.board, color == chess.BLACK)
         self.boardWidget.update()
