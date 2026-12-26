@@ -10,6 +10,8 @@ import random
 import io
 import re
 import unicodedata
+from pathlib import Path
+from time import monotonic
 from difflib import get_close_matches
 
 from threading import Thread
@@ -37,7 +39,7 @@ import chess.svg
 #import chess.uci
 from PyQt5.QtCore import Qt, QTime, QTimer, QRectF, QSize, QSettings, QByteArray, pyqtSignal
 from PyQt5.QtGui import QPixmap, QPainter, QImage, QIcon
-from PyQt5.QtWidgets import QMessageBox, QPushButton
+from PyQt5.QtWidgets import QMessageBox, QPushButton, QComboBox
 from PyQt5.QtWidgets import QApplication, QWidget, QAction, QMainWindow, QVBoxLayout, QHBoxLayout
 from PyQt5.QtWidgets import QTabWidget, QFileDialog, QListWidget, QListWidgetItem, QLabel, QInputDialog, QLineEdit
 
@@ -364,6 +366,35 @@ class QGame(TabGame):
             else:
                 self.make_move(move)
                 
+class CollectionPicker(QComboBox):
+    def __init__(self, directory):
+        super().__init__()
+        self.directory = directory
+        self.setAccessibleName("Games collection")
+        self.setPlaceholderText("No PGN files in games")
+        self.setStyleSheet("""
+            QComboBox { background: #293547; border: 1px solid #405069;
+                        border-radius: 6px; padding: 5px 10px; }
+            QComboBox:hover, QComboBox:focus { border-color: #52bcaf; }
+        """)
+
+    def refresh(self, selected=None):
+        paths = sorted((p for p in self.directory.glob('*') if p.suffix.lower() == '.pgn' and p.is_file()),
+                       key=lambda p: (p.name.lower() != 'games.pgn', p.name.lower()))
+        self.clear()
+        for path in paths:
+            self.addItem(path.name, path)
+        if selected and selected not in paths:
+            self.addItem(f"{selected.name} (external)" if selected.is_file() else f"{selected.name} (loaded)", selected)
+            paths.append(selected)
+        self.setCurrentIndex(paths.index(selected) if selected else (0 if paths else -1))
+        self.setToolTip(str(self.currentData() or self.directory))
+
+    def showPopup(self):
+        self.refresh(self.currentData())
+        super().showPopup()
+
+
 class GamePreview(chess.pgn.HeadersBuilder):
     """Read just enough of the main line to identify the opening."""
     def end_headers(self):
@@ -557,18 +588,6 @@ class App(QMainWindow):
         act.triggered.connect(self.joinServer)
         mnuSever.addAction(act)
 
-        games_tab = QWidget()
-        games_layout = QVBoxLayout(games_tab)
-        games_layout.setContentsMargins(0, 0, 0, 0)
-        self.game_search = QLineEdit()
-        self.game_search.setPlaceholderText("Search player, opening, white win, black win or tie")
-        self.game_search.setClearButtonEnabled(True)
-        self.game_search.textChanged.connect(self.filter_games)
-        games_layout.addWidget(self.game_search)
-        self.games_list = QListWidget()
-        games_layout.addWidget(self.games_list)
-        self.games_list.itemDoubleClicked.connect(self.on_list_dbl_click)
-
         self.opening_graph = OpeningGraph(self.settings.value('openings/boardSize', 420, type=int))
         self.opening_graph.practice.connect(self.practice_opening)
         self.opening_graph.analyze.clicked.connect(self.analyze_opening)
@@ -586,8 +605,7 @@ class App(QMainWindow):
         self.tabs.currentChanged.connect(self.tab_changed)
         self.tabs.tabCloseRequested.connect(self.close_tab)
 
-        self.tabs.addTab(games_tab, "Games")
-        self.populate_game_list_from_pgn(ASSET_DIR / 'games.pgn')
+        self.tabs.addTab(self.create_games_tab(ASSET_DIR / "games"), "Games")
 
         self.chess_com = ChessComTab(self.settings)
         self.chess_com.open_requested.connect(self.open_pgn)
@@ -797,13 +815,45 @@ class App(QMainWindow):
         except Exception as ex:
             print(ex)
             
+    def create_games_tab(self, directory):
+        games_tab = QWidget()
+        games_layout = QVBoxLayout(games_tab)
+        games_layout.setContentsMargins(0, 0, 0, 0)
+        collection_row = QHBoxLayout()
+        collection_row.addWidget(QLabel("Collection"))
+        self.collection = CollectionPicker(directory)
+        self.collection.activated.connect(lambda _: self.populate_game_list_from_pgn(self.collection.currentData()))
+        collection_row.addWidget(self.collection, 1)
+        self.game_count = QLabel()
+        collection_row.addWidget(self.game_count)
+        games_layout.addLayout(collection_row)
+        self.collection_timer = QTimer(self)
+        self.collection_timer.timeout.connect(self.load_game_batch)
+        self.game_search = QLineEdit()
+        self.game_search.setPlaceholderText("Search player, opening, white win, black win or tie")
+        self.game_search.setClearButtonEnabled(True)
+        self.game_search.textChanged.connect(self.filter_games)
+        games_layout.addWidget(self.game_search)
+        self.games_list = QListWidget()
+        self.games_list.setUniformItemSizes(True)
+        games_layout.addWidget(self.games_list)
+        self.games_list.itemDoubleClicked.connect(self.on_list_dbl_click)
+        self.restore_collection()
+        return games_tab
+
+    def restore_collection(self):
+        saved = self.settings.value("games/collection", "games.pgn", type=str)
+        path = self.collection.directory / saved
+        if not path.is_file():
+            self.collection.refresh()
+            path = self.collection.currentData()
+        if path:
+            self.populate_game_list_from_pgn(path)
+
     def shadow(self):
-        try:
-            fileName, _ = QFileDialog.getOpenFileName(self, 'Get File', None, 'PGN (*.pgn)')
-            if fileName:
-                self.populate_game_list_from_pgn(fileName)
-        except Exception as ex:
-            print(ex)
+        filename, _ = QFileDialog.getOpenFileName(self, 'Load Games Collection', str(self.collection.directory), 'PGN (*.pgn)')
+        if filename:
+            self.populate_game_list_from_pgn(Path(filename))
 
     def populate_openings(self):
         self.opening_names = {tuple(moves): name for name, moves in self.openings.values()}
@@ -819,23 +869,41 @@ class App(QMainWindow):
             item.setHidden(not item.matches(results, terms))
 
     def populate_game_list_from_pgn(self, file_name):
-        self.pgn_file = io.StringIO(read_pgn_file(file_name))
-        self.game_search.clear()
+        try:
+            self.pgn_file = io.StringIO(read_pgn_file(file_name))
+        except OSError as error:
+            self.collection.refresh(getattr(self, 'collection_path', None))
+            QMessageBox.warning(self, "Load Games Collection", str(error))
+            return
+        self.collection_path = file_name
+        self.collection.refresh(file_name)
+        saved = file_name.name if file_name.parent == self.collection.directory else str(file_name)
+        self.settings.setValue("games/collection", saved)
         self.games_list.clear()
-        index = 1
-        while True:
+        self.game_search.clear()
+        self.collection_timer.start(1)
+        self.load_game_batch()
+
+    def load_game_batch(self):
+        # Yield between batches so filtering and switching work during large imports.
+        deadline = monotonic() + 0.02
+        query = game_query(self.game_search.text())
+        while monotonic() < deadline:
             offset = self.pgn_file.tell()
             preview = chess.pgn.read_game(self.pgn_file, Visitor=GamePreview)
             if preview is None:
+                self.collection_timer.stop()
                 break
             
             header, moves = preview
-            game = GameListItem(offset, header, index, moves)
+            game = GameListItem(offset, header, self.games_list.count() + 1, moves)
             game.index_opening(self.opening_names)
             self.games_list.addItem(game)
-            index += 1
-            
-        self.update()
+            if not game.matches(*query):
+                game.setHidden(True)
+        suffix = "…" if self.collection_timer.isActive() else ""
+        count = self.games_list.count()
+        self.game_count.setText(f"{count:,} {'game' if count == 1 else 'games'}{suffix}")
 
     def populate_tactics_list_from_pgn(self, file_name):
         self.tactics_file = open(file_name)
@@ -865,8 +933,12 @@ class App(QMainWindow):
         
     # Game list Double Clicked
     def on_list_dbl_click(self, selected_item):
-        self.pgn_file.seek(selected_item.offset)
-        selected_game = chess.pgn.read_game(self.pgn_file)
+        resume = self.pgn_file.tell()
+        try:
+            self.pgn_file.seek(selected_item.offset)
+            selected_game = chess.pgn.read_game(self.pgn_file)
+        finally:
+            self.pgn_file.seek(resume)
         
         self.open_shadow(selected_game, selected_item.text())
 
@@ -1003,6 +1075,7 @@ class App(QMainWindow):
         return moves_score
 
     def closeEvent(self, e):
+        self.collection_timer.stop()
         self.settings.setValue('window/geometry', self.saveGeometry())
         self.settings.setValue('openings/boardSize', self.opening_graph.board_size)
         print('... quitting!')
