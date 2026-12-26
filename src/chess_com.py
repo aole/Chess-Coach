@@ -67,8 +67,19 @@ CACHE_PATH = ASSET_DIR / "chess-com-cache.sqlite3"
 class ArchiveCache:
     """Keep independent snapshots and HTTP validators for each public feed."""
 
-    def __init__(self):
+    def __init__(self, local_only=False):
+        self.local_only = local_only
         self.offline = False
+
+    def saved_months(self, username):
+        # The index can include months that have never been downloaded.
+        if not CACHE_PATH.exists():
+            return []
+        pattern = f"https://api.chess.com/pub/player/{username.lower()}/games/????/??"
+        with closing(sqlite3.connect(CACHE_PATH)) as db:
+            return [url[-7:] for url, in db.execute(
+                "SELECT url FROM feeds WHERE url GLOB ? ORDER BY url DESC", (pattern,)
+            )]
 
     def read(self, url, parse, month="", optional=False):
         cached = None
@@ -87,7 +98,7 @@ class ArchiveCache:
         if cached:
             etag, modified, checked, body = cached
             # A snapshot taken during the month needs a final check after rollover.
-            if self.offline or (month and checked > month):
+            if self.local_only or self.offline or (month and checked > month):
                 return parse(body)
             if etag:
                 headers["If-None-Match"] = etag
@@ -95,6 +106,8 @@ class ArchiveCache:
                 headers["If-Modified-Since"] = modified
         elif optional:
             return []
+        elif self.local_only:
+            raise FileNotFoundError(url)
 
         now = datetime.now(timezone.utc).strftime("%Y/%m")
         try:
@@ -180,34 +193,52 @@ def fetch_archive(username, month, latest=False, cache=None):
 
 
 class ArchiveSignals(QObject):
-    finished = pyqtSignal(list, str)
+    result = pyqtSignal(object, object, list, str, bool)
 
 
 class ArchiveRequest(QRunnable):
-    def __init__(self, username, month, latest, cache):
+    def __init__(self, username, month, latest, cache, preview=False):
         super().__init__()
         self.username = username
         self.month = month
         self.latest = latest
         self.cache = cache
+        self.preview = preview
         self.signals = ArchiveSignals()
 
-    def run(self):
+    def show_cached(self):
+        local = ArchiveCache(local_only=True)
         try:
-            rows = fetch_archive(self.username, self.month, self.latest, self.cache)
+            months = local.saved_months(self.username)
+            if months:
+                rows = fetch_archive(self.username, months[0], True, local)
+                self.signals.result.emit(self.cache, months, rows, "", False)
+        except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, OverflowError):
+            pass  # Missing or unreadable snapshot. Continue with the online check.
+
+    def run(self):
+        if self.preview:
+            self.show_cached()
+        months = None  # A single-month request leaves the selector unchanged.
+        error = ""
+        rows = []
+        try:
+            if self.month:
+                rows = fetch_archive(self.username, self.month, self.latest, self.cache)
+            else:
+                months = fetch_archive(self.username, "", cache=self.cache)
+                if months:
+                    rows = fetch_archive(self.username, months[0], True, self.cache)
         except HTTPError as exc:
             error = {
-                404: "Month unavailable." if self.month else "Chess.com username not found.",
+                404: "Month unavailable." if self.month or months else "Chess.com username not found.",
                 429: "Too many requests. Please try again later.",
             }.get(exc.code, f"Chess.com returned HTTP {exc.code}. Please try again.")
         except (OSError, HTTPException):
             error = "Could not reach Chess.com. Check your connection and try again."
         except (ValueError, KeyError, TypeError, OverflowError):
             error = "Could not read the Chess.com archive."
-        else:
-            self.signals.finished.emit(rows, "")
-            return
-        self.signals.finished.emit([], error)
+        self.signals.result.emit(self.cache, months, rows, error, True)
 
 
 class PlayerDelegate(QStyledItemDelegate):
@@ -242,6 +273,9 @@ class ChessComTab(QWidget):
     def __init__(self, settings):
         super().__init__()
         self.settings = settings
+        self.player = ""
+        self.rows = []
+        self.active = None
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
         layout.addLayout(controls)
@@ -309,43 +343,83 @@ class ChessComTab(QWidget):
         if row >= 0 and self.table.selectedItems():
             self.open_requested.emit(mode, self.rows[row][-1], self.player)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        player = self.settings.value("chesscom/username", "", type=str)
+        if self.active is not None or not re.fullmatch(r"[A-Za-z0-9_-]+", player):
+            return
+        if self.username.text().strip().lower() != player.lower():
+            return  # Leave an unfinished search alone.
+        self.player = player
+        self.request("", background=True)
+
     def search(self):
         self.player = self.username.text().strip()
+        self.active = None
         self.month.clear()
         self.month.setEnabled(False)
         self.table.setRowCount(0)
+        self.rows = []
         if not re.fullmatch(r"[A-Za-z0-9_-]+", self.player):
             self.status.setText("Enter a valid Chess.com username.")
             return
-        self.cache = ArchiveCache()
         self.request("")
 
     def load_month(self):
         self.request(self.month.currentText())
 
-    def request(self, month):
-        self.table.setRowCount(0)
-        self.username.setEnabled(False)
-        self.fetch.setEnabled(False)
-        self.month.setEnabled(False)
-        self.status.setText(f"Loading {self.player} {month}…")
-        worker = ArchiveRequest(self.player, month, self.month.currentIndex() == 0, self.cache)
-        worker.signals.finished.connect(self.show_games if month else self.show_months)
+    def request(self, month, background=False):
+        if background:
+            self.status.setText(f"{self.player} · Checking for new games…")
+        else:
+            self.table.setRowCount(0)
+            self.rows = []
+            self.username.setEnabled(False)
+            self.fetch.setEnabled(False)
+            self.month.setEnabled(False)
+            self.status.setText(f"Loading {self.player} {month}…")
+        self.active = ArchiveCache()
+        worker = ArchiveRequest(self.player, month, self.month.currentIndex() == 0,
+                                self.active, preview=background and not self.month.count())
+        worker.signals.result.connect(self.receive_games)
         QThreadPool.globalInstance().start(worker)
 
-    def show_months(self, months, error):
-        if not error:
-            self.settings.setValue("chesscom/username", self.player)
-        if months:
-            self.month.addItems(months)
-            self.load_month()
-        else:
-            self.show_games([], error or f"No completed games for {self.player}.")
-
-    def show_games(self, rows, error):
+    def receive_games(self, cache, months, rows, error, finished):
+        if cache is not self.active:
+            return  # A newer search or month selection took priority.
+        if finished:
+            self.active = None
         self.username.setEnabled(True)
         self.fetch.setEnabled(True)
+        if months is not None and (not error or not self.month.count()):
+            self.settings.setValue("chesscom/username", self.player)
+            browsing = self.month.currentText() if self.month.currentIndex() > 0 else ""
+            self.month.clear()
+            self.month.addItems(months)
+            if browsing in months:
+                self.month.setCurrentText(browsing)
+                rows = self.rows
         self.month.setEnabled(bool(self.month.count()))
+        if error:
+            self.status.setText(("Showing saved games. " if self.rows else "") + error)
+            return
+        if self.rows != rows:
+            self.show_games(rows)
+        if rows:
+            status = f"{self.player} · {len(rows)} standard games"
+        elif self.month.count():
+            status = f"No standard games for {self.player} this month."
+        else:
+            status = f"No completed games for {self.player}."
+        if not finished:
+            status += " · Checking for new games…"
+        elif cache.offline:
+            status += " · Offline, showing saved games"
+        self.status.setText(status)
+
+    def show_games(self, rows):
+        current = self.table.currentRow()
+        selected = self.rows[current][-1] if current >= 0 else None
         self.rows = rows
         self.table.setRowCount(len(rows))
         for i, row in enumerate(rows):
@@ -358,10 +432,7 @@ class ChessComTab(QWidget):
                     item.setData(Qt.UserRole, QColor("#79edaa" if j == winner else "#ff9696"))
                 self.table.setItem(i, j, item)
         if rows:
-            self.table.selectRow(0)
-            self.table.scrollToTop()
-            self.status.setText(f"{self.player} · {len(rows)} standard games")
-        else:
-            self.status.setText(error or f"No standard games for {self.player} this month.")
-        if not error and self.cache.offline:
-            self.status.setText(self.status.text() + " · Offline, showing saved games")
+            index = next((i for i, row in enumerate(rows) if row[-1] == selected), 0)
+            self.table.selectRow(index)
+            if index == 0:
+                self.table.scrollToTop()

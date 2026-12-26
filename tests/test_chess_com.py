@@ -1,4 +1,7 @@
-import io
+﻿import io
+import os
+from threading import Event
+from time import monotonic
 import json
 from pathlib import Path
 import sys
@@ -8,6 +11,11 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PyQt5.QtCore import QSettings
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication
 
 import chess_com as cc
 
@@ -87,3 +95,99 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(cache.offline)
         self.assertEqual(cc.fetch_archive("player", months[0], cache=cache), rows)
         self.assertEqual(cc.urlopen.call_count, 4)
+
+    def make_tab(self):
+        self.app = QApplication.instance() or QApplication([])
+        settings = QSettings(str(self.path.with_suffix(".ini")), QSettings.IniFormat)
+        tab = cc.ChessComTab(settings)
+        self.addCleanup(tab.close)
+        return tab
+
+    def wait_for(self, condition):
+        deadline = monotonic() + 3
+        while not condition() and monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(condition())
+
+    def test_cached_preview_then_new_games(self):
+        tab = self.make_tab()
+        tab.show()
+        self.assertFalse(cc.urlopen.called)
+        cc.urlopen.side_effect = [
+            response({"archives": ["https://example.org/2099/01"]}, "index"),
+            response({"games": [game(1)]}, "games"), response("", "pgn"),
+        ]
+        tab.username.setText("Player")
+        tab.fetch.click()
+        self.wait_for(lambda: tab.active is None)
+        self.assertEqual(tab.table.rowCount(), 1)
+        tab.close()
+
+        release = Event()
+        def delayed(request, timeout):
+            if request.full_url.endswith("/archives"):
+                release.wait(3)
+                raise unchanged()
+            if request.full_url.endswith("/pgn"):
+                raise unchanged()
+            return response({"games": [game(1), game(2)]}, "new")
+
+        cc.urlopen.side_effect = delayed
+        reopened = self.make_tab()
+        reopened.show()
+        try:
+            self.wait_for(lambda: reopened.table.rowCount() == 1)
+            self.assertTrue(reopened.analyze.isEnabled())
+            self.assertIn("Checking", reopened.status.text())
+            self.assertEqual(reopened.player, "Player")
+        finally:
+            release.set()
+        self.wait_for(lambda: reopened.active is None)
+        self.assertEqual(reopened.table.rowCount(), 2)
+        self.assertEqual(reopened.table.currentRow(), 1)
+        reopened.hide()
+        cc.urlopen.side_effect = [HTTPError("https://example.org", 429, "", {}, None)]
+        reopened.show()
+        self.wait_for(lambda: reopened.active is None)
+        self.assertIn("Too many", reopened.status.text())
+        self.assertEqual(reopened.table.rowCount(), 2)
+
+    def test_manual_search_supersedes_background(self):
+        tab = self.make_tab()
+        tab.settings.setValue("chesscom/username", "Player")
+        tab.username.setText("Player")
+        with patch.object(cc.QThreadPool, "globalInstance") as pool:
+            tab.show()
+            background = pool.return_value.start.call_args.args[0]
+            tab.username.setText("Other")
+            tab.fetch.click()
+            manual = pool.return_value.start.call_args.args[0]
+            cc.urlopen.side_effect = [
+                response({"archives": ["https://example.org/2099/01"]}, "index"),
+                response({"games": [game(2)]}, "games"), response("", "pgn"),
+                response({"archives": []}, "empty"),
+            ]
+            manual.run()
+            background.run()
+        self.assertEqual(tab.player, "Other")
+        self.assertEqual(tab.table.rowCount(), 1)
+        self.assertEqual(tab.settings.value("chesscom/username"), "Other")
+
+    def test_interrupted_month_download_offline(self):
+        tab = self.make_tab()
+        tab.settings.setValue("chesscom/username", "Player")
+        tab.username.setText("Player")
+        cc.urlopen.side_effect = [
+            response({"archives": ["https://example.org/2099/02", "https://example.org/2099/01"]}, "index"),
+            response({"games": [game(1)]}, "saved"),
+            response({"games": [game(2)]}, "other"),
+            OSError(), OSError(),
+        ]
+        cc.fetch_archive("Player", "")
+        cc.fetch_archive("Player", "2099/01")
+        cc.fetch_archive("Other", "2099/02")
+        tab.show()
+        self.wait_for(lambda: tab.active is None)
+        self.assertEqual(tab.month.currentText(), "2099/01")
+        self.assertEqual(tab.rows[0][-1], game(1)["pgn"])
+        self.assertIn("saved games", tab.status.text())
